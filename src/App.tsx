@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import {
-  Activity, Aperture, ArrowDownRight, ArrowUpRight, Bell, CalendarDays, Check,
-  CheckCircle2, ChevronRight, Circle, Clock3, Command, Film, FolderKanban,
-  Inbox, LayoutDashboard, Lightbulb, Megaphone, Monitor, Package, Palette,
+  Activity, ArrowDownRight, ArrowUpRight, Bell, CalendarDays,
+  CheckCircle2, ChevronRight, Circle, Clock3, Film, FolderKanban,
+  Inbox, LayoutDashboard, Lightbulb, Megaphone, Package, Palette,
   Plus, Printer, Search, Settings2, Sparkles, Target, Video, X
 } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
