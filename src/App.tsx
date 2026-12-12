@@ -36,7 +36,6 @@ function App() {
   const [view, setView] = useState<View>('daily');
   const [tasks, setTasks] = useState<Task[]>(demoTasks);
   const [items, setItems] = useState<WorkItem[]>(demoInbox);
-  const [loading, setLoading] = useState(false);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const [authEmail, setAuthEmail] = useState('');
@@ -67,7 +66,6 @@ function App() {
   useEffect(() => {
     if (!supabase || !userEmail) return;
     let active = true;
-    setLoading(true);
     Promise.all([
       supabase.from('tasks').select('*').order('created_at', { ascending: false }),
       supabase.from('work_items').select('*').order('created_at', { ascending: false })
@@ -76,7 +74,6 @@ function App() {
       if (!taskResult.error && taskResult.data) setTasks(taskResult.data as Task[]);
       if (!itemResult.error && itemResult.data) setItems(itemResult.data as WorkItem[]);
       if (taskResult.error || itemResult.error) setNotice('Database tables are not ready. Apply the Phase 01 SQL migration.');
-      setLoading(false);
     });
     return () => { active = false; };
   }, [userEmail]);
