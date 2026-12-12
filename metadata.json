@@ -1,0 +1,6 @@
+{
+  "name": "Surasa Creative OS",
+  "description": "Internal creative production workspace for Surasa Lanka (Pvt) Ltd covering packaging, social, video, and print campaigns.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

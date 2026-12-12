@@ -1,0 +1,111 @@
+import { LayoutDashboard, FolderKanban, Sparkles, Settings, X } from "lucide-react";
+import type { WorkspaceView } from "../types";
+
+interface SidebarProps {
+  activeView: WorkspaceView;
+  onNavigate: (view: WorkspaceView) => void;
+  projectCount: number;
+  mobileOpen: boolean;
+  onCloseMobile: () => void;
+}
+
+const NAV_ITEMS: { id: WorkspaceView; label: string; icon: typeof LayoutDashboard }[] = [
+  { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { id: "projects", label: "Projects", icon: FolderKanban },
+  { id: "ai_studio", label: "AI Studio", icon: Sparkles },
+  { id: "settings", label: "Settings", icon: Settings },
+];
+
+export function Sidebar({
+  activeView,
+  onNavigate,
+  projectCount,
+  mobileOpen,
+  onCloseMobile,
+}: SidebarProps) {
+  const effectiveActive = activeView === "project_detail" ? "projects" : activeView;
+
+  const content = (
+    <div className="flex h-full flex-col bg-[#0B132B] text-slate-100">
+      <div className="flex items-center justify-between border-b border-white/10 px-6 py-5">
+        <div>
+          <span className="block text-base font-semibold tracking-tight text-white whitespace-nowrap">
+            Surasa Creative OS
+          </span>
+          <span className="mt-0.5 block text-xs text-slate-400 whitespace-nowrap">
+            Surasa Lanka (Pvt) Ltd
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={onCloseMobile}
+          aria-label="Close navigation menu"
+          className="rounded p-1.5 text-slate-400 hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-indigo-400 lg:hidden"
+        >
+          <X className="h-5 w-5" aria-hidden="true" />
+        </button>
+      </div>
+
+      <nav aria-label="Primary Workspace Navigation" className="flex-1 px-3 py-5 space-y-1">
+        {NAV_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const isActive = effectiveActive === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                onNavigate(item.id);
+                onCloseMobile();
+              }}
+              aria-current={isActive ? "page" : undefined}
+              className={`flex w-full items-center justify-between rounded-md px-3 py-2.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-indigo-400 ${
+                isActive
+                  ? "bg-indigo-600 text-white"
+                  : "text-slate-300 hover:bg-white/8 hover:text-white"
+              }`}
+            >
+              <span className="flex items-center gap-3 whitespace-nowrap">
+                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{item.label}</span>
+              </span>
+              {item.id === "projects" && (
+                <span className={`text-xs font-mono tabular-nums ${isActive ? "text-indigo-100" : "text-slate-400"}`}>
+                  {projectCount}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      <div className="border-t border-white/10 px-5 py-4 text-xs leading-relaxed text-slate-400">
+        <p className="font-medium text-slate-300">Browser-Local Workspace</p>
+        <p className="mt-1">
+          Projects and reviews are saved locally in this browser only—no shared team sync or role permissions.
+        </p>
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      <aside className="hidden lg:block lg:w-64 lg:shrink-0 lg:border-r lg:border-slate-900/20">
+        <div className="sticky top-0 h-screen">{content}</div>
+      </aside>
+
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden" role="dialog" aria-modal="true" aria-label="Workspace Navigation">
+          <div
+            className="fixed inset-0 bg-slate-950/60"
+            onClick={onCloseMobile}
+            aria-hidden="true"
+          />
+          <div className="relative z-10 w-72 max-w-[85vw] h-full shadow-xl">
+            {content}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
