@@ -1,0 +1,13 @@
+{
+  "name": "surasa-creative-os-desktop",
+  "version": "0.6.0",
+  "private": true,
+  "scripts": {
+    "tauri": "tauri",
+    "test": "node --test",
+    "icons": "tauri icon assets/surasa.svg"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1"
+  }
+}

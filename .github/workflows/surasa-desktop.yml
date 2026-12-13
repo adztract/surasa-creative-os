@@ -1,0 +1,75 @@
+name: Surasa release checks
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - desktop/**
+      - Dockerfile
+      - .dockerignore
+      - .github/workflows/surasa-desktop.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Bundle ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macOS Apple silicon
+            runner: macos-15
+            bundles: dmg
+            pattern: desktop/src-tauri/target/release/bundle/dmg/*.dmg
+            artifact: surasa-macos-arm64-unsigned
+          - platform: Windows x64
+            runner: windows-2022
+            bundles: nsis
+            pattern: desktop/src-tauri/target/release/bundle/nsis/*.exe
+            artifact: surasa-windows-x64-unsigned
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      SURASA_WORKSPACE_URL: ${{ vars.SURASA_WORKSPACE_URL }}
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: rustup update stable --no-self-update
+      - run: rustup default stable
+      - run: npm ci
+      - run: npm test
+      - run: npm run icons
+      - run: cargo test --manifest-path src-tauri/Cargo.toml
+      - run: npm run tauri build -- --bundles ${{ matrix.bundles }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.pattern }}
+          if-no-files-found: error
+          retention-days: 14
+
+  container:
+    name: Build and smoke-test the cloud container
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --tag surasa-creative-os:ci .
+      - name: Verify web preview and signed-out access
+        run: |
+          docker run --detach --name surasa-preview --publish 127.0.0.1:8080:8080 surasa-creative-os:ci
+          trap 'docker logs surasa-preview && docker rm -f surasa-preview' EXIT
+          curl --fail --retry 12 --retry-all-errors --retry-delay 2 http://127.0.0.1:8080/api/health
+          curl --fail http://127.0.0.1:8080/
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' --request POST http://127.0.0.1:8080/api/workspace/session)
+          test "$status" = 401
