@@ -1,5 +1,6 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
   Download,
@@ -8,14 +9,18 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
+import { StaleEditError } from "../firebase";
+import { subscribeToProjectSubcollections } from "../services/workspaceDb";
 import {
   PROJECT_STAGES,
   type AssetLink,
+  type AuthenticatedSession,
   type ChecklistItem,
   type Project,
   type ProjectStage,
   type ReviewActionType,
   type ReviewEntry,
+  type WorkspaceId,
 } from "../types";
 import { downloadMarkdownFile, projectToMarkdown } from "../utils/markdown";
 import { normalizeSafeHttpUrl } from "../utils/url";
@@ -23,81 +28,150 @@ import { PriorityLabel, StageLabel, formatTimestamp } from "./StageText";
 
 interface ProjectDetailViewProps {
   project: Project;
+  workspaceId: WorkspaceId;
+  session: AuthenticatedSession;
+  canEdit: boolean;
+  externalStaleError?: string;
+  onClearExternalStaleError?: () => void;
   onBackToProjects: () => void;
   onEditProject: () => void;
-  onDeleteProject: (projectId: string) => void;
-  onUpdateProject: (updated: Project) => void;
+  onDeleteProject: (projectId: string) => Promise<void>;
+  onChangeStage: (projectId: string, expectedVersion: number, nextStage: ProjectStage) => Promise<void>;
+  onToggleChecklistItem: (projectId: string, itemId: string, completed: boolean) => Promise<void>;
+  onAddChecklistItem: (projectId: string, label: string, order: number) => Promise<void>;
+  onRemoveChecklistItem: (projectId: string, itemId: string) => Promise<void>;
+  onAddAssetLink: (
+    projectId: string,
+    input: { label: string; url: string; version: string }
+  ) => Promise<void>;
+  onRemoveAssetLink: (projectId: string, assetId: string) => Promise<void>;
+  onRecordReview: (
+    projectId: string,
+    expectedVersion: number,
+    input: { action: ReviewActionType; note: string }
+  ) => Promise<void>;
 }
 
 export function ProjectDetailView({
   project,
+  workspaceId,
+  session,
+  canEdit,
+  externalStaleError,
+  onClearExternalStaleError,
   onBackToProjects,
   onEditProject,
   onDeleteProject,
-  onUpdateProject,
+  onChangeStage,
+  onToggleChecklistItem,
+  onAddChecklistItem,
+  onRemoveChecklistItem,
+  onAddAssetLink,
+  onRemoveAssetLink,
+  onRecordReview,
 }: ProjectDetailViewProps) {
+  const [checklist, setChecklist] = useState<ChecklistItem[]>(project.checklist);
+  const [assetLinks, setAssetLinks] = useState<AssetLink[]>(project.assetLinks);
+  const [reviews, setReviews] = useState<ReviewEntry[]>(project.reviews);
+
   const [newChecklistLabel, setNewChecklistLabel] = useState("");
   const [assetLabel, setAssetLabel] = useState("");
   const [assetVersion, setAssetVersion] = useState("v1.0");
   const [assetUrl, setAssetUrl] = useState("");
   const [assetError, setAssetError] = useState("");
 
-  const [reviewerName, setReviewerName] = useState("Studio Reviewer");
   const [reviewNote, setReviewNote] = useState("");
   const [reviewError, setReviewError] = useState("");
+  const [actionBusy, setActionBusy] = useState(false);
+  const [staleConflictMsg, setStaleConflictMsg] = useState("");
+  const [opErrorMsg, setOpErrorMsg] = useState("");
 
   const [exportFeedback, setExportFeedback] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  const completedCount = project.checklist.filter((item) => item.completed).length;
-
-  const handleStageChange = (newStage: ProjectStage) => {
-    onUpdateProject({
-      ...project,
-      stage: newStage,
-      updatedAt: new Date().toISOString(),
+  useEffect(() => {
+    const unsubscribe = subscribeToProjectSubcollections(workspaceId, project.id, {
+      onChecklist: setChecklist,
+      onAssets: setAssetLinks,
+      onReviews: setReviews,
+      onError: (err) => {
+        const msg = err instanceof Error ? err.message : "Failed to sync project details.";
+        setOpErrorMsg(msg);
+      },
     });
+    return unsubscribe;
+  }, [workspaceId, project.id]);
+
+  const completedCount = checklist.filter((item) => item.completed).length;
+
+  const handleActionError = (err: unknown, fallback: string) => {
+    if (err instanceof StaleEditError) {
+      setStaleConflictMsg(err.message);
+      return;
+    }
+    setOpErrorMsg(err instanceof Error ? err.message : fallback);
   };
 
-  const handleToggleChecklistItem = (itemId: string) => {
-    const nextChecklist = project.checklist.map((item) =>
-      item.id === itemId ? { ...item, completed: !item.completed } : item
-    );
-    onUpdateProject({
-      ...project,
-      checklist: nextChecklist,
-      updatedAt: new Date().toISOString(),
-    });
+  const handleStageChange = async (newStage: ProjectStage) => {
+    if (!canEdit || actionBusy) return;
+    setStaleConflictMsg("");
+    setOpErrorMsg("");
+    setActionBusy(true);
+    try {
+      await onChangeStage(project.id, project.version ?? 1, newStage);
+    } catch (err) {
+      handleActionError(err, "Unable to update project stage.");
+    } finally {
+      setActionBusy(false);
+    }
   };
 
-  const handleAddChecklistItem = (event: FormEvent) => {
+  const handleToggleItem = async (item: ChecklistItem) => {
+    if (!canEdit) return;
+    setOpErrorMsg("");
+    try {
+      await onToggleChecklistItem(project.id, item.id, !item.completed);
+    } catch (err) {
+      handleActionError(err, "Unable to toggle checklist item.");
+    }
+  };
+
+  const handleAddChecklist = async (event: FormEvent) => {
     event.preventDefault();
+    if (!canEdit || actionBusy) return;
     const label = newChecklistLabel.trim();
     if (!label) return;
-    const item: ChecklistItem = {
-      id: `chk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      label,
-      completed: false,
-    };
-    onUpdateProject({
-      ...project,
-      checklist: [...project.checklist, item],
-      updatedAt: new Date().toISOString(),
-    });
-    setNewChecklistLabel("");
+    setOpErrorMsg("");
+    setActionBusy(true);
+    try {
+      const nextOrder =
+        checklist.length > 0
+          ? Math.max(...checklist.map((c) => c.order ?? 0)) + 1
+          : 0;
+      await onAddChecklistItem(project.id, label, nextOrder);
+      setNewChecklistLabel("");
+    } catch (err) {
+      handleActionError(err, "Unable to add checklist item.");
+    } finally {
+      setActionBusy(false);
+    }
   };
 
-  const handleRemoveChecklistItem = (itemId: string) => {
-    onUpdateProject({
-      ...project,
-      checklist: project.checklist.filter((item) => item.id !== itemId),
-      updatedAt: new Date().toISOString(),
-    });
+  const handleRemoveChecklist = async (itemId: string) => {
+    if (!canEdit) return;
+    setOpErrorMsg("");
+    try {
+      await onRemoveChecklistItem(project.id, itemId);
+    } catch (err) {
+      handleActionError(err, "Unable to remove checklist item.");
+    }
   };
 
-  const handleAddAssetLink = (event: FormEvent) => {
+  const handleAddAsset = async (event: FormEvent) => {
     event.preventDefault();
+    if (!canEdit || actionBusy) return;
     setAssetError("");
+    setOpErrorMsg("");
 
     const label = assetLabel.trim();
     const version = assetVersion.trim() || "v1.0";
@@ -112,38 +186,36 @@ export function ProjectDetailView({
       return;
     }
 
-    const newLink: AssetLink = {
-      id: `asset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      label,
-      url: safeUrl,
-      version,
-      addedAt: new Date().toISOString(),
-    };
-
-    onUpdateProject({
-      ...project,
-      assetLinks: [newLink, ...project.assetLinks],
-      updatedAt: new Date().toISOString(),
-    });
-
-    setAssetLabel("");
-    setAssetUrl("");
-    setAssetVersion("v1.0");
+    setActionBusy(true);
+    try {
+      await onAddAssetLink(project.id, { label, url: safeUrl, version });
+      setAssetLabel("");
+      setAssetUrl("");
+      setAssetVersion("v1.0");
+    } catch (err) {
+      handleActionError(err, "Unable to add asset link.");
+    } finally {
+      setActionBusy(false);
+    }
   };
 
-  const handleRemoveAssetLink = (assetId: string) => {
-    onUpdateProject({
-      ...project,
-      assetLinks: project.assetLinks.filter((a) => a.id !== assetId),
-      updatedAt: new Date().toISOString(),
-    });
+  const handleRemoveAsset = async (assetId: string) => {
+    if (!canEdit) return;
+    setOpErrorMsg("");
+    try {
+      await onRemoveAssetLink(project.id, assetId);
+    } catch (err) {
+      handleActionError(err, "Unable to remove asset link.");
+    }
   };
 
-  const handleRecordReview = (action: ReviewActionType) => {
+  const handlePostReview = async (action: ReviewActionType) => {
+    if (!canEdit || actionBusy) return;
     setReviewError("");
-    const author = reviewerName.trim() || "Studio Reviewer";
-    const note = reviewNote.trim();
+    setStaleConflictMsg("");
+    setOpErrorMsg("");
 
+    const note = reviewNote.trim();
     if ((action === "Comment" || action === "Request Changes") && !note) {
       setReviewError(
         action === "Request Changes"
@@ -153,36 +225,78 @@ export function ProjectDetailView({
       return;
     }
 
-    const entry: ReviewEntry = {
-      id: `rev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      action,
-      author,
-      note: note || (action === "Approve" ? "Approved for next production step." : ""),
-      timestamp: new Date().toISOString(),
-    };
-
-    let nextStage = project.stage;
-    if (action === "Approve") nextStage = "Approved";
-    if (action === "Request Changes") nextStage = "Changes Requested";
-
-    onUpdateProject({
-      ...project,
-      stage: nextStage,
-      reviews: [entry, ...project.reviews],
-      updatedAt: entry.timestamp,
-    });
-    setReviewNote("");
+    setActionBusy(true);
+    try {
+      await onRecordReview(project.id, project.version ?? 1, { action, note });
+      setReviewNote("");
+    } catch (err) {
+      handleActionError(err, "Unable to record review.");
+    } finally {
+      setActionBusy(false);
+    }
   };
 
   const handleExportMarkdown = () => {
-    const md = projectToMarkdown(project);
+    const md = projectToMarkdown({
+      ...project,
+      checklist,
+      assetLinks,
+      reviews,
+    });
     downloadMarkdownFile(project.name, md);
     setExportFeedback(true);
     window.setTimeout(() => setExportFeedback(false), 2000);
   };
 
+  const handleConfirmDelete = async () => {
+    if (!canEdit || actionBusy) return;
+    setActionBusy(true);
+    try {
+      await onDeleteProject(project.id);
+    } catch (err) {
+      handleActionError(err, "Unable to delete project.");
+      setActionBusy(false);
+    }
+  };
+
+  const activeStaleMessage = staleConflictMsg || externalStaleError || "";
+
   return (
     <div className="space-y-6">
+      {activeStaleMessage && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700 mt-0.5" aria-hidden="true" />
+            <div>
+              <p className="font-semibold">Concurrent edit detected (stale version)</p>
+              <p className="mt-0.5 text-amber-900">{activeStaleMessage}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setStaleConflictMsg("");
+              onClearExternalStaleError?.();
+            }}
+            className="rounded border border-amber-400 bg-white px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100"
+          >
+            Acknowledge Latest (v{project.version ?? 1})
+          </button>
+        </div>
+      )}
+
+      {opErrorMsg && (
+        <div
+          role="alert"
+          className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800"
+        >
+          {opErrorMsg}
+        </div>
+      )}
+
       {/* Top Bar: Back Link & Primary Project Actions */}
       <div className="flex flex-col gap-4 border-b border-[#E5E1D8] pb-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -209,51 +323,54 @@ export function ProjectDetailView({
               <span>{exportFeedback ? "Exported .md" : "Export Markdown"}</span>
             </button>
 
-            <button
-              type="button"
-              onClick={onEditProject}
-              className="inline-flex items-center gap-2 rounded-md border border-[#D6D2C9] bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 whitespace-nowrap"
-            >
-              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Edit Project</span>
-            </button>
+            {canEdit && (
+              <>
+                <button
+                  type="button"
+                  onClick={onEditProject}
+                  className="inline-flex items-center gap-2 rounded-md border border-[#D6D2C9] bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 whitespace-nowrap"
+                >
+                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Edit Project</span>
+                </button>
 
-            {!confirmDelete ? (
-              <button
-                type="button"
-                onClick={() => setConfirmDelete(true)}
-                className="inline-flex items-center gap-1.5 rounded-md border border-[#D6D2C9] bg-white px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-red-600 whitespace-nowrap"
-              >
-                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Delete</span>
-              </button>
-            ) : (
-              <div className="flex items-center gap-2 rounded-md border border-red-200 bg-red-50 px-2.5 py-1">
-                <span className="text-xs font-medium text-red-800">Delete project?</span>
-                <button
-                  type="button"
-                  onClick={() => onDeleteProject(project.id)}
-                  className="rounded bg-red-700 px-2.5 py-1 text-xs font-medium text-white hover:bg-red-800 focus-visible:outline-2 focus-visible:outline-red-700"
-                >
-                  Confirm
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmDelete(false)}
-                  className="rounded px-2 py-1 text-xs font-medium text-slate-700 hover:bg-white"
-                >
-                  Cancel
-                </button>
-              </div>
+                {!confirmDelete ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(true)}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-[#D6D2C9] bg-white px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-red-600 whitespace-nowrap"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Delete</span>
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-2 rounded-md border border-red-200 bg-red-50 px-2.5 py-1">
+                    <span className="text-xs font-medium text-red-800">Delete project?</span>
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={handleConfirmDelete}
+                      className="rounded bg-red-700 px-2.5 py-1 text-xs font-medium text-white hover:bg-red-800 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-red-700"
+                    >
+                      Confirm
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(false)}
+                      className="rounded px-2 py-1 text-xs font-medium text-slate-700 hover:bg-white"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-              {project.name}
-            </h1>
+            <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{project.name}</h1>
             <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
               <span>{project.campaignBrand}</span>
               <span aria-hidden="true">·</span>
@@ -262,6 +379,18 @@ export function ProjectDetailView({
               <PriorityLabel priority={project.priority} />
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums">Due {project.dueDate}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums text-slate-500">
+                v{project.version ?? 1}
+              </span>
+              {project.updatedByName && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-slate-500">
+                    Updated by {project.updatedByName} ({formatTimestamp(project.updatedAt)})
+                  </span>
+                </>
+              )}
               {project.isSample && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -273,21 +402,26 @@ export function ProjectDetailView({
 
           <div className="flex items-center gap-3 shrink-0">
             <StageLabel stage={project.stage} />
-            <label htmlFor="detail-stage-select" className="sr-only">
-              Change project stage
-            </label>
-            <select
-              id="detail-stage-select"
-              value={project.stage}
-              onChange={(e) => handleStageChange(e.target.value as ProjectStage)}
-              className="rounded-md border border-[#D6D2C9] bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
-            >
-              {PROJECT_STAGES.map((stage) => (
-                <option key={stage} value={stage}>
-                  {stage}
-                </option>
-              ))}
-            </select>
+            {canEdit && (
+              <>
+                <label htmlFor="detail-stage-select" className="sr-only">
+                  Change project stage
+                </label>
+                <select
+                  id="detail-stage-select"
+                  value={project.stage}
+                  disabled={actionBusy}
+                  onChange={(e) => handleStageChange(e.target.value as ProjectStage)}
+                  className="rounded-md border border-[#D6D2C9] bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
+                >
+                  {PROJECT_STAGES.map((stage) => (
+                    <option key={stage} value={stage}>
+                      {stage}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -297,98 +431,123 @@ export function ProjectDetailView({
         {/* Left Column: Brief, Checklist, Asset Links */}
         <div className="space-y-6 lg:col-span-7">
           {/* Brief */}
-          <section aria-labelledby="brief-heading" className="rounded-lg border border-[#E5E1D8] bg-white p-5">
+          <section
+            aria-labelledby="brief-heading"
+            className="rounded-lg border border-[#E5E1D8] bg-white p-5"
+          >
             <h2 id="brief-heading" className="text-sm font-semibold text-slate-900">
               Creative Brief
             </h2>
             <p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-slate-700">
-              {project.brief || "No creative brief recorded yet. Use Edit Project or AI Studio to draft one."}
+              {project.brief ||
+                "No creative brief recorded yet. Use Edit Project or AI Studio to draft one."}
             </p>
           </section>
 
           {/* Deliverable & Preflight Checklist */}
-          <section aria-labelledby="checklist-heading" className="rounded-lg border border-[#E5E1D8] bg-white p-5">
+          <section
+            aria-labelledby="checklist-heading"
+            className="rounded-lg border border-[#E5E1D8] bg-white p-5"
+          >
             <div className="flex items-center justify-between">
               <h2 id="checklist-heading" className="text-sm font-semibold text-slate-900">
                 Deliverable & Preflight Checklist
               </h2>
               <span className="font-mono text-xs tabular-nums text-slate-600">
-                {completedCount} / {project.checklist.length} done
+                {completedCount} / {checklist.length} done
               </span>
             </div>
 
             <ul className="mt-4 divide-y divide-[#EFECE4]">
-              {project.checklist.length === 0 ? (
+              {checklist.length === 0 ? (
                 <li className="py-4 text-xs text-slate-500">
-                  No checklist steps added yet. Add artwork, copy, or preflight checks below.
+                  No checklist steps added yet.
                 </li>
               ) : (
-                project.checklist.map((item) => (
+                checklist.map((item) => (
                   <li key={item.id} className="flex items-start justify-between gap-3 py-2.5">
-                    <label className="flex flex-1 cursor-pointer items-start gap-3 text-sm">
+                    <label
+                      className={`flex flex-1 items-start gap-3 text-sm ${
+                        canEdit ? "cursor-pointer" : "cursor-default"
+                      }`}
+                    >
                       <input
                         type="checkbox"
                         checked={item.completed}
-                        onChange={() => handleToggleChecklistItem(item.id)}
-                        className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
+                        disabled={!canEdit}
+                        onChange={() => handleToggleItem(item)}
+                        className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600 disabled:opacity-70"
                       />
-                      <span className={item.completed ? "text-slate-400 line-through" : "text-slate-800"}>
+                      <span
+                        className={item.completed ? "text-slate-400 line-through" : "text-slate-800"}
+                      >
                         {item.label}
                       </span>
                     </label>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveChecklistItem(item.id)}
-                      aria-label={`Remove checklist item: ${item.label}`}
-                      className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-red-700 focus-visible:outline-2 focus-visible:outline-indigo-600"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveChecklist(item.id)}
+                        aria-label={`Remove checklist item: ${item.label}`}
+                        className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-red-700 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    )}
                   </li>
                 ))
               )}
             </ul>
 
-            <form onSubmit={handleAddChecklistItem} className="mt-4 flex gap-2 border-t border-[#EFECE4] pt-4">
-              <label htmlFor="new-checklist-item" className="sr-only">
-                Add checklist item
-              </label>
-              <input
-                id="new-checklist-item"
-                type="text"
-                value={newChecklistLabel}
-                onChange={(e) => setNewChecklistLabel(e.target.value)}
-                placeholder="Add artwork or preflight check..."
-                className="flex-1 rounded-md border border-[#D6D2C9] bg-[#FAF8F5] px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-600"
-              />
-              <button
-                type="submit"
-                className="inline-flex items-center gap-1.5 rounded-md border border-[#D6D2C9] bg-white px-3.5 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 whitespace-nowrap"
+            {canEdit && (
+              <form
+                onSubmit={handleAddChecklist}
+                className="mt-4 flex gap-2 border-t border-[#EFECE4] pt-4"
               >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                <span>Add</span>
-              </button>
-            </form>
+                <label htmlFor="new-checklist-item" className="sr-only">
+                  Add checklist item
+                </label>
+                <input
+                  id="new-checklist-item"
+                  type="text"
+                  value={newChecklistLabel}
+                  onChange={(e) => setNewChecklistLabel(e.target.value)}
+                  placeholder="Add artwork or preflight check..."
+                  className="flex-1 rounded-md border border-[#D6D2C9] bg-[#FAF8F5] px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-600"
+                />
+                <button
+                  type="submit"
+                  disabled={actionBusy}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[#D6D2C9] bg-white px-3.5 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 whitespace-nowrap"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  <span>Add</span>
+                </button>
+              </form>
+            )}
           </section>
 
           {/* Asset Reference Links */}
-          <section aria-labelledby="assets-heading" className="rounded-lg border border-[#E5E1D8] bg-white p-5">
+          <section
+            aria-labelledby="assets-heading"
+            className="rounded-lg border border-[#E5E1D8] bg-white p-5"
+          >
             <div className="flex items-center justify-between">
               <h2 id="assets-heading" className="text-sm font-semibold text-slate-900">
                 Asset Reference Links
               </h2>
               <span className="font-mono text-xs tabular-nums text-slate-500">
-                {project.assetLinks.length} links
+                {assetLinks.length} links
               </span>
             </div>
 
             <ul className="mt-4 divide-y divide-[#EFECE4]">
-              {project.assetLinks.length === 0 ? (
+              {assetLinks.length === 0 ? (
                 <li className="py-4 text-xs text-slate-500">
-                  No asset links attached yet. Add safe http(s) design or proof links below.
+                  No asset links attached yet.
                 </li>
               ) : (
-                project.assetLinks.map((asset) => {
+                assetLinks.map((asset) => {
                   const safeHref = normalizeSafeHttpUrl(asset.url);
                   return (
                     <li key={asset.id} className="flex items-center justify-between gap-3 py-2.5">
@@ -417,158 +576,172 @@ export function ProjectDetailView({
                           {asset.url}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveAssetLink(asset.id)}
-                        aria-label={`Remove link ${asset.label}`}
-                        className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-red-700 focus-visible:outline-2 focus-visible:outline-indigo-600"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveAsset(asset.id)}
+                          aria-label={`Remove link ${asset.label}`}
+                          className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-red-700 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      )}
                     </li>
                   );
                 })
               )}
             </ul>
 
-            <form onSubmit={handleAddAssetLink} className="mt-4 space-y-3 border-t border-[#EFECE4] pt-4">
-              {assetError && (
-                <p role="alert" className="text-xs font-medium text-red-700">
-                  {assetError}
-                </p>
-              )}
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                <div className="sm:col-span-2">
-                  <label htmlFor="asset-label-input" className="sr-only">
-                    Asset Label
+            {canEdit && (
+              <form
+                onSubmit={handleAddAsset}
+                className="mt-4 space-y-3 border-t border-[#EFECE4] pt-4"
+              >
+                {assetError && (
+                  <p role="alert" className="text-xs font-medium text-red-700">
+                    {assetError}
+                  </p>
+                )}
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  <div className="sm:col-span-2">
+                    <label htmlFor="asset-label-input" className="sr-only">
+                      Asset Label
+                    </label>
+                    <input
+                      id="asset-label-input"
+                      type="text"
+                      value={assetLabel}
+                      onChange={(e) => setAssetLabel(e.target.value)}
+                      placeholder="Asset label (e.g. Print Mechanical)"
+                      className="w-full rounded-md border border-[#D6D2C9] bg-[#FAF8F5] px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-600"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="asset-version-input" className="sr-only">
+                      Version
+                    </label>
+                    <input
+                      id="asset-version-input"
+                      type="text"
+                      value={assetVersion}
+                      onChange={(e) => setAssetVersion(e.target.value)}
+                      placeholder="Version (v1.0)"
+                      className="w-full rounded-md border border-[#D6D2C9] bg-[#FAF8F5] px-3 py-2 font-mono text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-600"
+                    />
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <label htmlFor="asset-url-input" className="sr-only">
+                    Asset URL (https://)
                   </label>
                   <input
-                    id="asset-label-input"
-                    type="text"
-                    value={assetLabel}
-                    onChange={(e) => setAssetLabel(e.target.value)}
-                    placeholder="Asset label (e.g. Print Mechanical)"
-                    className="w-full rounded-md border border-[#D6D2C9] bg-[#FAF8F5] px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-600"
+                    id="asset-url-input"
+                    type="url"
+                    value={assetUrl}
+                    onChange={(e) => setAssetUrl(e.target.value)}
+                    placeholder="https://..."
+                    className="flex-1 rounded-md border border-[#D6D2C9] bg-[#FAF8F5] px-3 py-2 font-mono text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-600"
                   />
+                  <button
+                    type="submit"
+                    disabled={actionBusy}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-[#D6D2C9] bg-white px-3.5 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 whitespace-nowrap"
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    <span>Add Link</span>
+                  </button>
                 </div>
-                <div>
-                  <label htmlFor="asset-version-input" className="sr-only">
-                    Version
-                  </label>
-                  <input
-                    id="asset-version-input"
-                    type="text"
-                    value={assetVersion}
-                    onChange={(e) => setAssetVersion(e.target.value)}
-                    placeholder="Version (v1.0)"
-                    className="w-full rounded-md border border-[#D6D2C9] bg-[#FAF8F5] px-3 py-2 font-mono text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-600"
-                  />
-                </div>
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="asset-url-input" className="sr-only">
-                  Asset URL (https://)
-                </label>
-                <input
-                  id="asset-url-input"
-                  type="url"
-                  value={assetUrl}
-                  onChange={(e) => setAssetUrl(e.target.value)}
-                  placeholder="https://..."
-                  className="flex-1 rounded-md border border-[#D6D2C9] bg-[#FAF8F5] px-3 py-2 font-mono text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-600"
-                />
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-1.5 rounded-md border border-[#D6D2C9] bg-white px-3.5 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 whitespace-nowrap"
-                >
-                  <Plus className="h-4 w-4" aria-hidden="true" />
-                  <span>Add Link</span>
-                </button>
-              </div>
-            </form>
+              </form>
+            )}
           </section>
         </div>
 
         {/* Right Column: Review Comments & Approve / Request Changes */}
         <div className="lg:col-span-5">
-          <section aria-labelledby="review-heading" className="rounded-lg border border-[#E5E1D8] bg-white p-5">
+          <section
+            aria-labelledby="review-heading"
+            className="rounded-lg border border-[#E5E1D8] bg-white p-5"
+          >
             <h2 id="review-heading" className="text-sm font-semibold text-slate-900">
               Review & Sign-Off
             </h2>
             <p className="mt-1 text-xs text-slate-500">
-              Approve or request changes to update project stage with a timestamped record.
+              Approve or request changes with verified reviewer identity and server timestamps.
             </p>
 
-            <div className="mt-4 space-y-3">
-              <div>
-                <label htmlFor="reviewer-name-input" className="block text-xs font-medium text-slate-700">
-                  Reviewer Name
-                </label>
-                <input
-                  id="reviewer-name-input"
-                  type="text"
-                  value={reviewerName}
-                  onChange={(e) => setReviewerName(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-[#D6D2C9] bg-[#FAF8F5] px-3 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-600"
-                />
-              </div>
+            {canEdit ? (
+              <div className="mt-4 space-y-3">
+                <div className="rounded-md border border-[#EFECE4] bg-[#FAF8F5] px-3 py-2 text-xs text-slate-700">
+                  <span className="text-slate-500">Verified Reviewer: </span>
+                  <span className="font-medium text-slate-900">{session.displayName}</span>{" "}
+                  <span className="font-mono text-[11px] text-slate-500">({session.email})</span>
+                </div>
 
-              <div>
-                <label htmlFor="review-note-textarea" className="block text-xs font-medium text-slate-700">
-                  Review Note
-                </label>
-                <textarea
-                  id="review-note-textarea"
-                  rows={3}
-                  value={reviewNote}
-                  onChange={(e) => setReviewNote(e.target.value)}
-                  placeholder="Record artwork feedback, print spec checks, or approval notes..."
-                  className="mt-1 w-full rounded-md border border-[#D6D2C9] bg-[#FAF8F5] px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-600"
-                />
-              </div>
+                <div>
+                  <label
+                    htmlFor="review-note-textarea"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    Review Note
+                  </label>
+                  <textarea
+                    id="review-note-textarea"
+                    rows={3}
+                    value={reviewNote}
+                    onChange={(e) => setReviewNote(e.target.value)}
+                    placeholder="Record artwork feedback, print spec checks, or approval notes..."
+                    className="mt-1 w-full rounded-md border border-[#D6D2C9] bg-[#FAF8F5] px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-600"
+                  />
+                </div>
 
-              {reviewError && (
-                <p role="alert" className="text-xs font-medium text-red-700">
-                  {reviewError}
-                </p>
-              )}
+                {reviewError && (
+                  <p role="alert" className="text-xs font-medium text-red-700">
+                    {reviewError}
+                  </p>
+                )}
 
-              <div className="flex flex-wrap gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => handleRecordReview("Approve")}
-                  className="rounded-md bg-emerald-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-emerald-800 focus-visible:outline-2 focus-visible:outline-emerald-700 whitespace-nowrap"
-                >
-                  Approve
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleRecordReview("Request Changes")}
-                  className="rounded-md bg-amber-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-amber-800 focus-visible:outline-2 focus-visible:outline-amber-700 whitespace-nowrap"
-                >
-                  Request Changes
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleRecordReview("Comment")}
-                  className="rounded-md border border-[#D6D2C9] bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 whitespace-nowrap"
-                >
-                  Post Comment
-                </button>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => handlePostReview("Approve")}
+                    className="rounded-md bg-emerald-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-emerald-700 whitespace-nowrap"
+                  >
+                    Approve
+                  </button>
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => handlePostReview("Request Changes")}
+                    className="rounded-md bg-amber-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-amber-800 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-amber-700 whitespace-nowrap"
+                  >
+                    Request Changes
+                  </button>
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => handlePostReview("Comment")}
+                    className="rounded-md border border-[#D6D2C9] bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-indigo-600 whitespace-nowrap"
+                  >
+                    Post Comment
+                  </button>
+                </div>
               </div>
-            </div>
+            ) : (
+              <p className="mt-3 rounded-md border border-[#EFECE4] bg-[#FAF8F5] px-3 py-2.5 text-xs text-slate-600">
+                Read-only view ({session.role} role{workspaceId === "surasa-demo" ? " in Demo Sandbox" : ""}). Contact a workspace owner for editor access to post reviews or edit deliverables.
+              </p>
+            )}
 
             <div className="mt-6 border-t border-[#EFECE4] pt-4">
               <h3 className="text-xs font-semibold text-slate-700">
-                Review History ({project.reviews.length})
+                Review History ({reviews.length})
               </h3>
               <ul className="mt-3 divide-y divide-[#EFECE4]">
-                {project.reviews.length === 0 ? (
-                  <li className="py-3 text-xs text-slate-500">
-                    No reviews recorded yet.
-                  </li>
+                {reviews.length === 0 ? (
+                  <li className="py-3 text-xs text-slate-500">No reviews recorded yet.</li>
                 ) : (
-                  project.reviews.map((entry) => (
+                  reviews.map((entry) => (
                     <li key={entry.id} className="py-3">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <span
@@ -586,7 +759,10 @@ export function ProjectDetailView({
                           {formatTimestamp(entry.timestamp)}
                         </span>
                       </div>
-                      <p className="mt-0.5 text-xs text-slate-500">{entry.author}</p>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {entry.author}
+                        {entry.authorEmail ? ` (${entry.authorEmail})` : ""}
+                      </p>
                       {entry.note && (
                         <p className="mt-1.5 text-sm leading-relaxed text-slate-800">
                           {entry.note}

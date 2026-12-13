@@ -1,5 +1,12 @@
-import { LayoutDashboard, FolderKanban, Sparkles, Settings, X } from "lucide-react";
-import type { WorkspaceView } from "../types";
+import {
+  LayoutDashboard,
+  FolderKanban,
+  Sparkles,
+  Settings,
+  X,
+  LogOut,
+} from "lucide-react";
+import type { AuthenticatedSession, WorkspaceId, WorkspaceView } from "../types";
 
 interface SidebarProps {
   activeView: WorkspaceView;
@@ -7,6 +14,10 @@ interface SidebarProps {
   projectCount: number;
   mobileOpen: boolean;
   onCloseMobile: () => void;
+  session: AuthenticatedSession;
+  workspaceId: WorkspaceId;
+  onSwitchWorkspace: (workspaceId: WorkspaceId) => void;
+  onSignOut: () => void;
 }
 
 const NAV_ITEMS: { id: WorkspaceView; label: string; icon: typeof LayoutDashboard }[] = [
@@ -22,6 +33,10 @@ export function Sidebar({
   projectCount,
   mobileOpen,
   onCloseMobile,
+  session,
+  workspaceId,
+  onSwitchWorkspace,
+  onSignOut,
 }: SidebarProps) {
   const effectiveActive = activeView === "project_detail" ? "projects" : activeView;
 
@@ -44,6 +59,29 @@ export function Sidebar({
         >
           <X className="h-5 w-5" aria-hidden="true" />
         </button>
+      </div>
+
+      {/* Workspace Mode Switcher */}
+      <div className="border-b border-white/10 px-4 py-3">
+        <label htmlFor="workspace-switcher" className="block text-[11px] font-medium text-slate-400">
+          Active Workspace
+        </label>
+        <select
+          id="workspace-switcher"
+          value={workspaceId}
+          onChange={(e) => {
+            onSwitchWorkspace(e.target.value as WorkspaceId);
+            onCloseMobile();
+          }}
+          className="mt-1.5 w-full rounded-md border border-white/15 bg-white/8 px-2.5 py-1.5 text-xs font-medium text-white focus:border-indigo-400 focus:outline-none"
+        >
+          <option value="surasa-primary" className="bg-[#0B132B] text-white">
+            Surasa Workspace (Shared)
+          </option>
+          <option value="surasa-demo" className="bg-[#0B132B] text-white">
+            Demo Sandbox (Isolated)
+          </option>
+        </select>
       </div>
 
       <nav aria-label="Primary Workspace Navigation" className="flex-1 px-3 py-5 space-y-1">
@@ -70,7 +108,11 @@ export function Sidebar({
                 <span>{item.label}</span>
               </span>
               {item.id === "projects" && (
-                <span className={`text-xs font-mono tabular-nums ${isActive ? "text-indigo-100" : "text-slate-400"}`}>
+                <span
+                  className={`text-xs font-mono tabular-nums ${
+                    isActive ? "text-indigo-100" : "text-slate-400"
+                  }`}
+                >
                   {projectCount}
                 </span>
               )}
@@ -79,11 +121,25 @@ export function Sidebar({
         })}
       </nav>
 
-      <div className="border-t border-white/10 px-5 py-4 text-xs leading-relaxed text-slate-400">
-        <p className="font-medium text-slate-300">Browser-Local Workspace</p>
-        <p className="mt-1">
-          Projects and reviews are saved locally in this browser only—no shared team sync or role permissions.
-        </p>
+      <div className="border-t border-white/10 px-5 py-4 text-xs leading-relaxed text-slate-400 space-y-2.5">
+        <div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="truncate font-medium text-slate-200">{session.displayName}</span>
+            <span className="font-mono uppercase text-[10px] text-indigo-300 shrink-0">
+              {session.role}
+            </span>
+          </div>
+          <p className="truncate font-mono text-[11px] text-slate-400">{session.email}</p>
+        </div>
+
+        <button
+          type="button"
+          onClick={onSignOut}
+          className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-indigo-400"
+        >
+          <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Sign out</span>
+        </button>
       </div>
     </div>
   );
@@ -95,15 +151,18 @@ export function Sidebar({
       </aside>
 
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden" role="dialog" aria-modal="true" aria-label="Workspace Navigation">
+        <div
+          className="fixed inset-0 z-50 flex lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Workspace Navigation"
+        >
           <div
             className="fixed inset-0 bg-slate-950/60"
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <div className="relative z-10 w-72 max-w-[85vw] h-full shadow-xl">
-            {content}
-          </div>
+          <div className="relative z-10 w-72 max-w-[85vw] h-full shadow-xl">{content}</div>
         </div>
       )}
     </>

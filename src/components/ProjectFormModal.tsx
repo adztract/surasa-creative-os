@@ -24,7 +24,7 @@ interface ProjectFormModalProps {
   open: boolean;
   initialProject?: Project | null;
   onClose: () => void;
-  onSubmit: (values: ProjectFormValues) => void;
+  onSubmit: (values: ProjectFormValues) => Promise<void>;
 }
 
 function getDefaultDueDate(): string {
@@ -47,10 +47,12 @@ export function ProjectFormModal({
   const [priority, setPriority] = useState<Priority>("Medium");
   const [stage, setStage] = useState<ProjectStage>("Brief");
   const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setError("");
+    setSubmitting(false);
     if (initialProject) {
       setName(initialProject.name);
       setCampaignBrand(initialProject.campaignBrand);
@@ -73,18 +75,21 @@ export function ProjectFormModal({
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !submitting) {
         onClose();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, onClose]);
+  }, [open, submitting, onClose]);
 
   if (!open) return null;
 
-  const handleSubmit = (event: FormEvent) => {
+  const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (submitting) return;
+    setError("");
+
     const trimmedName = name.trim();
     const trimmedBrand = campaignBrand.trim();
     if (!trimmedName) {
@@ -100,15 +105,22 @@ export function ProjectFormModal({
       return;
     }
 
-    onSubmit({
-      name: trimmedName,
-      campaignBrand: trimmedBrand,
-      deliverableType,
-      brief: brief.trim(),
-      dueDate,
-      priority,
-      stage,
-    });
+    setSubmitting(true);
+    try {
+      await onSubmit({
+        name: trimmedName,
+        campaignBrand: trimmedBrand,
+        deliverableType,
+        brief: brief.trim(),
+        dueDate,
+        priority,
+        stage,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save project.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -125,6 +137,7 @@ export function ProjectFormModal({
           </h2>
           <button
             type="button"
+            disabled={submitting}
             onClick={onClose}
             aria-label="Close modal"
             className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-indigo-600"
@@ -135,7 +148,10 @@ export function ProjectFormModal({
 
         <form onSubmit={handleSubmit} className="overflow-y-auto px-6 py-5 space-y-4">
           {error && (
-            <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800">
+            <div
+              role="alert"
+              className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
+            >
               {error}
             </div>
           )}
@@ -147,6 +163,7 @@ export function ProjectFormModal({
             <input
               id="project-name-input"
               type="text"
+              maxLength={160}
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Surasa Ginger Biscuit Carton"
@@ -157,12 +174,16 @@ export function ProjectFormModal({
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label htmlFor="campaign-brand-input" className="block text-sm font-medium text-slate-800">
+              <label
+                htmlFor="campaign-brand-input"
+                className="block text-sm font-medium text-slate-800"
+              >
                 Campaign / Brand
               </label>
               <input
                 id="campaign-brand-input"
                 type="text"
+                maxLength={160}
                 value={campaignBrand}
                 onChange={(e) => setCampaignBrand(e.target.value)}
                 placeholder="e.g. Pearly Feeds"
@@ -172,7 +193,10 @@ export function ProjectFormModal({
             </div>
 
             <div>
-              <label htmlFor="deliverable-type-select" className="block text-sm font-medium text-slate-800">
+              <label
+                htmlFor="deliverable-type-select"
+                className="block text-sm font-medium text-slate-800"
+              >
                 Deliverable Type
               </label>
               <select
@@ -243,12 +267,16 @@ export function ProjectFormModal({
           </div>
 
           <div>
-            <label htmlFor="project-brief-input" className="block text-sm font-medium text-slate-800">
+            <label
+              htmlFor="project-brief-input"
+              className="block text-sm font-medium text-slate-800"
+            >
               Creative Brief
             </label>
             <textarea
               id="project-brief-input"
               rows={4}
+              maxLength={20000}
               value={brief}
               onChange={(e) => setBrief(e.target.value)}
               placeholder="Outline visual direction, formats, dimensions, and copy placeholder requirements..."
@@ -259,6 +287,7 @@ export function ProjectFormModal({
           <div className="flex items-center justify-end gap-3 border-t border-[#E7E4DC] pt-4">
             <button
               type="button"
+              disabled={submitting}
               onClick={onClose}
               className="rounded-md border border-[#D6D2C9] bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 whitespace-nowrap"
             >
@@ -266,9 +295,14 @@ export function ProjectFormModal({
             </button>
             <button
               type="submit"
-              className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 whitespace-nowrap"
+              disabled={submitting}
+              className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 whitespace-nowrap"
             >
-              {initialProject ? "Save Changes" : "Create Project"}
+              {submitting
+                ? "Saving..."
+                : initialProject
+                  ? "Save Changes"
+                  : "Create Project"}
             </button>
           </div>
         </form>

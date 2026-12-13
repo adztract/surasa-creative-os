@@ -51,7 +51,7 @@ export function projectToMarkdown(project: Project): string {
 
   lines.push("");
   lines.push("---");
-  lines.push("Exported from Surasa Creative OS (Local Browser Workspace)");
+  lines.push("Exported from Surasa Creative OS (Shared Team Workspace)");
   return lines.join("\n");
 }
 

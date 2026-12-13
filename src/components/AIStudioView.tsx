@@ -4,7 +4,9 @@ import type { AILanguage, AIOutputType, Project } from "../types";
 
 interface AIStudioViewProps {
   projects: Project[];
-  onAppendToBrief: (projectId: string, addition: string) => void;
+  canEdit: boolean;
+  getAuthToken: () => Promise<string | null>;
+  onAppendToBrief: (projectId: string, addition: string) => Promise<void>;
   onOpenProject: (projectId: string) => void;
 }
 
@@ -18,6 +20,8 @@ const LANGUAGE_OPTIONS: AILanguage[] = ["English", "Sinhala"];
 
 export function AIStudioView({
   projects,
+  canEdit,
+  getAuthToken,
   onAppendToBrief,
   onOpenProject,
 }: AIStudioViewProps) {
@@ -27,6 +31,7 @@ export function AIStudioView({
   const [additionalNotes, setAdditionalNotes] = useState("");
 
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isAppending, setIsAppending] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [generatedOutput, setGeneratedOutput] = useState("");
   const [generatedMeta, setGeneratedMeta] = useState<{
@@ -47,6 +52,7 @@ export function AIStudioView({
 
   const handleGenerate = async (event: FormEvent) => {
     event.preventDefault();
+    if (!canEdit) return;
     setErrorMsg("");
     setCopied(false);
     setAppended(false);
@@ -56,11 +62,20 @@ export function AIStudioView({
       return;
     }
 
+    const token = await getAuthToken();
+    if (!token) {
+      setErrorMsg("Unable to acquire a valid Google session token. Sign in again and retry.");
+      return;
+    }
+
     setIsGenerating(true);
     try {
       const response = await fetch("/api/ai/generate", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify({
           projectName: selectedProject.name,
           campaignBrand: selectedProject.campaignBrand,
@@ -108,17 +123,29 @@ export function AIStudioView({
     }
   };
 
-  const handleAppend = () => {
-    if (!selectedProject || !generatedOutput) return;
-    onAppendToBrief(selectedProject.id, generatedOutput);
-    setAppended(true);
-    window.setTimeout(() => setAppended(false), 2500);
+  const handleAppend = async () => {
+    if (!canEdit || !selectedProject || !generatedOutput || isAppending) return;
+    setErrorMsg("");
+    setIsAppending(true);
+    try {
+      await onAppendToBrief(selectedProject.id, generatedOutput);
+      setAppended(true);
+      window.setTimeout(() => setAppended(false), 2500);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Failed to append draft to shared brief."
+      );
+    } finally {
+      setIsAppending(false);
+    }
   };
 
   return (
     <div className="space-y-6">
       <div className="border-b border-[#E5E1D8] pb-6">
-        <p className="text-xs font-medium text-slate-500">Server-Side Gemini Studio</p>
+        <p className="text-xs font-medium text-slate-500">
+          Server-Verified Gemini Studio
+        </p>
         <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">
           AI Creative Studio
         </h1>
@@ -126,6 +153,15 @@ export function AIStudioView({
           Draft creative briefs, bilingual social captions, or production shot lists grounded in an existing project. Factual product claims and nutritional copy remain placeholders pending QA sign-off.
         </p>
       </div>
+
+      {!canEdit && (
+        <div
+          role="status"
+          className="rounded-lg border border-[#E5E1D8] bg-white px-4 py-3 text-sm text-slate-700"
+        >
+          AI Studio generation and brief updates require Editor or Owner access in the shared workspace.
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left: Configuration Form */}
@@ -141,7 +177,7 @@ export function AIStudioView({
               id="ai-project-select"
               value={selectedProjectId}
               onChange={(e) => setSelectedProjectId(e.target.value)}
-              disabled={isGenerating || projects.length === 0}
+              disabled={!canEdit || isGenerating || projects.length === 0}
               className="mt-1.5 w-full rounded-md border border-[#D6D2C9] bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600 disabled:bg-slate-50"
             >
               {projects.length === 0 ? (
@@ -186,7 +222,7 @@ export function AIStudioView({
                   <button
                     key={option.id}
                     type="button"
-                    disabled={isGenerating}
+                    disabled={!canEdit || isGenerating}
                     onClick={() => setOutputType(option.id)}
                     aria-pressed={active}
                     className={`rounded px-2.5 py-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-indigo-600 whitespace-nowrap ${
@@ -215,7 +251,7 @@ export function AIStudioView({
                   <button
                     key={lang}
                     type="button"
-                    disabled={isGenerating}
+                    disabled={!canEdit || isGenerating}
                     onClick={() => setLanguage(lang)}
                     aria-pressed={active}
                     className={`rounded px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-indigo-600 whitespace-nowrap ${
@@ -238,23 +274,26 @@ export function AIStudioView({
             <textarea
               id="ai-notes-input"
               rows={3}
-              disabled={isGenerating}
+              disabled={!canEdit || isGenerating}
               value={additionalNotes}
               onChange={(e) => setAdditionalNotes(e.target.value)}
               placeholder="e.g. Focus on Colombo modern trade launch, warm minimalist tone, 15s vertical pacing..."
-              className="mt-1.5 w-full rounded-md border border-[#D6D2C9] bg-[#FAF8F5] px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-600"
+              className="mt-1.5 w-full rounded-md border border-[#D6D2C9] bg-[#FAF8F5] px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-600 disabled:opacity-60"
             />
           </div>
 
           {errorMsg && (
-            <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs leading-relaxed text-red-800">
+            <div
+              role="alert"
+              className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs leading-relaxed text-red-800"
+            >
               {errorMsg}
             </div>
           )}
 
           <button
             type="submit"
-            disabled={isGenerating || !selectedProject}
+            disabled={!canEdit || isGenerating || !selectedProject}
             className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
           >
             {isGenerating ? (
@@ -305,11 +344,12 @@ export function AIStudioView({
                   <span>{copied ? "Copied" : "Copy"}</span>
                 </button>
 
-                {selectedProject && (
+                {selectedProject && canEdit && (
                   <button
                     type="button"
+                    disabled={isAppending}
                     onClick={handleAppend}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-[#D6D2C9] bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-[#D6D2C9] bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-indigo-600 whitespace-nowrap"
                   >
                     {appended ? (
                       <Check className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
@@ -328,7 +368,8 @@ export function AIStudioView({
               <div className="flex h-64 flex-col items-center justify-center text-center text-sm text-slate-500">
                 <Loader2 className="h-5 w-5 animate-spin text-indigo-600" aria-hidden="true" />
                 <p className="mt-3 font-medium text-slate-700">
-                  Drafting {language} {OUTPUT_OPTIONS.find((o) => o.id === outputType)?.label.toLowerCase()}...
+                  Drafting {language}{" "}
+                  {OUTPUT_OPTIONS.find((o) => o.id === outputType)?.label.toLowerCase()}...
                 </p>
               </div>
             ) : generatedOutput ? (

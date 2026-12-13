@@ -10,6 +10,7 @@ import { PriorityLabel, StageLabel } from "./StageText";
 
 interface ProjectsViewProps {
   projects: Project[];
+  canEdit: boolean;
   searchQuery: string;
   onSearchChange: (value: string) => void;
   stageFilter: ProjectStage | "All";
@@ -22,6 +23,7 @@ interface ProjectsViewProps {
 
 export function ProjectsView({
   projects,
+  canEdit,
   searchQuery,
   onSearchChange,
   stageFilter,
@@ -61,14 +63,16 @@ export function ProjectsView({
             Projects
           </h1>
         </div>
-        <button
-          type="button"
-          onClick={onOpenCreateModal}
-          className="inline-flex items-center gap-2 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 whitespace-nowrap shrink-0"
-        >
-          <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>New Project</span>
-        </button>
+        {canEdit && (
+          <button
+            type="button"
+            onClick={onOpenCreateModal}
+            className="inline-flex items-center gap-2 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 whitespace-nowrap shrink-0"
+          >
+            <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>New Project</span>
+          </button>
+        )}
       </div>
 
       {/* Search and Filters */}
@@ -90,7 +94,10 @@ export function ProjectsView({
 
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
-            <label htmlFor="filter-stage-select" className="text-xs font-medium text-slate-600 whitespace-nowrap">
+            <label
+              htmlFor="filter-stage-select"
+              className="text-xs font-medium text-slate-600 whitespace-nowrap"
+            >
               Stage
             </label>
             <select
@@ -109,7 +116,10 @@ export function ProjectsView({
           </div>
 
           <div className="flex items-center gap-2">
-            <label htmlFor="filter-type-select" className="text-xs font-medium text-slate-600 whitespace-nowrap">
+            <label
+              htmlFor="filter-type-select"
+              className="text-xs font-medium text-slate-600 whitespace-nowrap"
+            >
               Type
             </label>
             <select
@@ -145,11 +155,15 @@ export function ProjectsView({
         {filtered.length === 0 ? (
           <div className="px-6 py-12 text-center">
             <p className="text-sm font-medium text-slate-900">
-              {projects.length === 0 ? "No projects in workspace yet" : "No projects match your current filters"}
+              {projects.length === 0
+                ? "No projects in workspace yet"
+                : "No projects match your current filters"}
             </p>
             <p className="mt-1 text-xs text-slate-500">
               {projects.length === 0
-                ? "Create your first creative campaign to start tracking briefs, checklists, and reviews."
+                ? canEdit
+                  ? "Create your first creative campaign or import a legacy JSON export in Settings."
+                  : "No shared projects have been added to this workspace yet."
                 : "Try adjusting your search keywords, stage, or deliverable type."}
             </p>
             <div className="mt-4 flex items-center justify-center gap-3">
@@ -162,14 +176,16 @@ export function ProjectsView({
                   Clear Filters
                 </button>
               )}
-              <button
-                type="button"
-                onClick={onOpenCreateModal}
-                className="inline-flex items-center gap-2 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-indigo-600"
-              >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                <span>New Project</span>
-              </button>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={onOpenCreateModal}
+                  className="inline-flex items-center gap-2 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  <span>New Project</span>
+                </button>
+              )}
             </div>
           </div>
         ) : (
@@ -177,13 +193,27 @@ export function ProjectsView({
             <table className="w-full border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-[#E7E4DC] bg-[#FAF8F5] text-xs font-medium text-slate-600">
-                  <th scope="col" className="py-2.5 pl-5 pr-3">Project Name</th>
-                  <th scope="col" className="px-3 py-2.5">Campaign / Brand</th>
-                  <th scope="col" className="px-3 py-2.5">Type</th>
-                  <th scope="col" className="px-3 py-2.5">Stage</th>
-                  <th scope="col" className="px-3 py-2.5">Priority</th>
-                  <th scope="col" className="px-3 py-2.5 text-right">Checklist</th>
-                  <th scope="col" className="py-2.5 pl-3 pr-5 text-right">Due Date</th>
+                  <th scope="col" className="py-2.5 pl-5 pr-3">
+                    Project Name
+                  </th>
+                  <th scope="col" className="px-3 py-2.5">
+                    Campaign / Brand
+                  </th>
+                  <th scope="col" className="px-3 py-2.5">
+                    Type
+                  </th>
+                  <th scope="col" className="px-3 py-2.5">
+                    Stage
+                  </th>
+                  <th scope="col" className="px-3 py-2.5">
+                    Priority
+                  </th>
+                  <th scope="col" className="px-3 py-2.5 text-right">
+                    Checklist
+                  </th>
+                  <th scope="col" className="py-2.5 pl-3 pr-5 text-right">
+                    Due Date
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFECE4]">

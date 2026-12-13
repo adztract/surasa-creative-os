@@ -1,9 +1,11 @@
 import { ArrowRight, Plus } from "lucide-react";
-import { PROJECT_STAGES, type Project, type ProjectStage } from "../types";
+import { PROJECT_STAGES, type Project, type ProjectStage, type WorkspaceId } from "../types";
 import { StageLabel, PriorityLabel } from "./StageText";
 
 interface DashboardViewProps {
   projects: Project[];
+  canEdit: boolean;
+  workspaceId: WorkspaceId;
   onOpenProject: (projectId: string) => void;
   onFilterByStage: (stage: ProjectStage) => void;
   onOpenCreateModal: () => void;
@@ -31,6 +33,8 @@ function formatDueDelta(days: number | null): { text: string; urgent: boolean } 
 
 export function DashboardView({
   projects,
+  canEdit,
+  workspaceId,
   onOpenProject,
   onFilterByStage,
   onOpenCreateModal,
@@ -62,7 +66,11 @@ export function DashboardView({
     <div className="space-y-8">
       <div className="flex flex-col gap-4 border-b border-[#E5E1D8] pb-6 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-xs font-medium text-slate-500">Surasa Lanka Creative Operations</p>
+          <p className="text-xs font-medium text-slate-500">
+            {workspaceId === "surasa-demo"
+              ? "Isolated Demo Sandbox (Read/Test Copy)"
+              : "Surasa Lanka Shared Creative Operations"}
+          </p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">
             Production Dashboard
           </h1>
@@ -75,14 +83,16 @@ export function DashboardView({
           >
             All Projects
           </button>
-          <button
-            type="button"
-            onClick={onOpenCreateModal}
-            className="inline-flex items-center gap-2 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 whitespace-nowrap"
-          >
-            <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>New Project</span>
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              onClick={onOpenCreateModal}
+              className="inline-flex items-center gap-2 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 whitespace-nowrap"
+            >
+              <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>New Project</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -95,7 +105,7 @@ export function DashboardView({
               {activeProjects.length}
             </p>
             <p className="mt-1 text-xs text-slate-500 tabular-nums">
-              {projects.length} total records in browser
+              {projects.length} total shared records
             </p>
           </div>
 
@@ -104,9 +114,7 @@ export function DashboardView({
             <p className="mt-2 text-3xl font-semibold tracking-tight text-slate-900 font-mono tabular-nums">
               {reviewAttentionCount}
             </p>
-            <p className="mt-1 text-xs text-slate-500">
-              In Review or Changes Requested
-            </p>
+            <p className="mt-1 text-xs text-slate-500">In Review or Changes Requested</p>
           </div>
 
           <div className="rounded-lg border border-[#E5E1D8] bg-white px-5 py-4">
@@ -153,7 +161,10 @@ export function DashboardView({
       </section>
 
       {/* Upcoming Deadlines */}
-      <section aria-labelledby="upcoming-deadlines-heading" className="rounded-lg border border-[#E5E1D8] bg-white">
+      <section
+        aria-labelledby="upcoming-deadlines-heading"
+        className="rounded-lg border border-[#E5E1D8] bg-white"
+      >
         <div className="flex items-center justify-between border-b border-[#E7E4DC] px-5 py-4">
           <div>
             <h2 id="upcoming-deadlines-heading" className="text-sm font-semibold text-slate-900">
@@ -172,38 +183,51 @@ export function DashboardView({
           <div className="px-6 py-10 text-center">
             <p className="text-sm font-medium text-slate-800">No upcoming active deadlines</p>
             <p className="mt-1 text-xs text-slate-500">
-              Create a new creative project or move an existing campaign out of Delivered.
+              {canEdit
+                ? "Create a new creative project, move an existing campaign out of Delivered, or import legacy JSON records in Settings."
+                : "No active shared projects are scheduled yet."}
             </p>
-            <button
-              type="button"
-              onClick={onOpenCreateModal}
-              className="mt-4 inline-flex items-center gap-2 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-indigo-600"
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              <span>Create Project</span>
-            </button>
+            {canEdit && (
+              <button
+                type="button"
+                onClick={onOpenCreateModal}
+                className="mt-4 inline-flex items-center gap-2 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-indigo-600"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                <span>Create Project</span>
+              </button>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-[#E7E4DC] bg-[#FAF8F5] text-xs font-medium text-slate-600">
-                  <th scope="col" className="py-2.5 pl-5 pr-3">Project</th>
-                  <th scope="col" className="px-3 py-2.5">Type</th>
-                  <th scope="col" className="px-3 py-2.5">Stage</th>
-                  <th scope="col" className="px-3 py-2.5">Priority</th>
-                  <th scope="col" className="px-3 py-2.5 text-right">Due Date</th>
-                  <th scope="col" className="py-2.5 pl-3 pr-5 text-right">Window</th>
+                  <th scope="col" className="py-2.5 pl-5 pr-3">
+                    Project
+                  </th>
+                  <th scope="col" className="px-3 py-2.5">
+                    Type
+                  </th>
+                  <th scope="col" className="px-3 py-2.5">
+                    Stage
+                  </th>
+                  <th scope="col" className="px-3 py-2.5">
+                    Priority
+                  </th>
+                  <th scope="col" className="px-3 py-2.5 text-right">
+                    Due Date
+                  </th>
+                  <th scope="col" className="py-2.5 pl-3 pr-5 text-right">
+                    Window
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFECE4]">
                 {upcomingDeadlines.map((project) => {
                   const delta = formatDueDelta(getDaysUntil(project.dueDate));
                   return (
-                    <tr
-                      key={project.id}
-                      className="transition-colors hover:bg-[#FAF8F5]"
-                    >
+                    <tr key={project.id} className="transition-colors hover:bg-[#FAF8F5]">
                       <td className="py-3 pl-5 pr-3">
                         <button
                           type="button"

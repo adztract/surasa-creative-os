@@ -1,0 +1,547 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 3: Hardened Global Helpers
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && request.auth.token.email.size() >= 5
+        && request.auth.token.email.size() <= 254;
+    }
+
+    function authEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() >= 5
+        && email.size() <= 254
+        && email.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function isValidWorkspaceId(workspaceId) {
+      return workspaceId in ['surasa-primary', 'surasa-demo'];
+    }
+
+    function primaryMemberDocPath() {
+      return /databases/$(database)/documents/workspaces/surasa-primary/members/$(authEmail());
+    }
+
+    function hasPrimaryMemberDoc() {
+      return isVerifiedUser() && exists(primaryMemberDocPath());
+    }
+
+    function primaryMemberData() {
+      return get(primaryMemberDocPath()).data;
+    }
+
+    function isActiveMember() {
+      return hasPrimaryMemberDoc()
+        && primaryMemberData().status == 'active'
+        && primaryMemberData().role in ['owner', 'editor', 'viewer'];
+    }
+
+    function isWorkspaceOwner() {
+      return hasPrimaryMemberDoc()
+        && primaryMemberData().status == 'active'
+        && primaryMemberData().role == 'owner';
+    }
+
+    function isWorkspaceEditorOrOwner() {
+      return hasPrimaryMemberDoc()
+        && primaryMemberData().status == 'active'
+        && primaryMemberData().role in ['owner', 'editor'];
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints (No existing() or diff() inside these helpers)
+    // -------------------------------------------------------------------------
+    function isValidWorkspace(data) {
+      return data.keys().hasAll(['name', 'ownerCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'ownerCount', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.ownerCount is int && data.ownerCount >= 1 && data.ownerCount <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data, memberId) {
+      return data.keys().hasAll([
+          'email', 'displayName', 'role', 'status', 'uid',
+          'addedByUid', 'addedByEmail', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'email', 'displayName', 'role', 'status', 'uid',
+          'addedByUid', 'addedByEmail', 'createdAt', 'updatedAt'
+        ])
+        && isValidEmail(data.email)
+        && data.email == memberId
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.role in ['owner', 'editor', 'viewer']
+        && data.status in ['active', 'revoked']
+        && data.uid is string && data.uid.size() <= 128
+        && data.addedByUid is string && data.addedByUid.size() <= 128
+        && isValidEmail(data.addedByEmail)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll([
+          'name', 'campaignBrand', 'deliverableType', 'brief', 'dueDate',
+          'priority', 'stage', 'isSample', 'version',
+          'createdByUid', 'createdByName', 'updatedByUid', 'updatedByName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'campaignBrand', 'deliverableType', 'brief', 'dueDate',
+          'priority', 'stage', 'isSample', 'version',
+          'createdByUid', 'createdByName', 'updatedByUid', 'updatedByName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.campaignBrand is string && data.campaignBrand.size() >= 1 && data.campaignBrand.size() <= 160
+        && data.deliverableType in ['Packaging', 'Social', 'Video', 'Print']
+        && data.brief is string && data.brief.size() <= 20000
+        && data.dueDate is string && data.dueDate.size() == 10 && data.dueDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.priority in ['High', 'Medium', 'Low']
+        && data.stage in ['Brief', 'In Design', 'In Review', 'Changes Requested', 'Approved', 'Delivered']
+        && data.isSample is bool
+        && data.version is int && data.version >= 1
+        && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128
+        && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChecklistItem(data) {
+      return data.keys().hasAll([
+          'label', 'completed', 'order', 'createdByUid', 'updatedByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'label', 'completed', 'order', 'createdByUid', 'updatedByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 300
+        && data.completed is bool
+        && data.order is int && data.order >= 0 && data.order <= 10000
+        && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
+        && data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAssetLink(data) {
+      return data.keys().hasAll([
+          'label', 'url', 'version', 'createdByUid', 'createdByName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'label', 'url', 'version', 'createdByUid', 'createdByName', 'createdAt'
+        ])
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 160
+        && data.url is string && data.url.size() >= 8 && data.url.size() <= 1000 && data.url.matches('^https?://.+')
+        && data.version is string && data.version.size() >= 1 && data.version.size() <= 40
+        && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReviewEntry(data) {
+      return data.keys().hasAll([
+          'action', 'authorUid', 'authorName', 'authorEmail', 'note', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'action', 'authorUid', 'authorName', 'authorEmail', 'note', 'createdAt'
+        ])
+        && data.action in ['Comment', 'Approve', 'Request Changes']
+        && data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120
+        && isValidEmail(data.authorEmail)
+        && data.note is string && data.note.size() <= 4000
+        && data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+    match /workspaces/{workspaceId} {
+      allow get: if isVerifiedUser()
+        && isValidWorkspaceId(workspaceId)
+        && isActiveMember();
+
+      // Never allow listing workspaces or client-side creation of primary workspace
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && workspaceId == 'surasa-demo'
+        && isValidWorkspace(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isWorkspaceOwner();
+
+      allow update: if isVerifiedUser()
+        && isValidWorkspaceId(workspaceId)
+        && isValidWorkspace(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'ownerCount', 'updatedAt'])
+        && (
+          incoming().ownerCount == existing().ownerCount
+          || incoming().ownerCount == existing().ownerCount + 1
+          || (incoming().ownerCount == existing().ownerCount - 1 && incoming().ownerCount >= 1)
+        )
+        && isWorkspaceOwner();
+
+      allow delete: if false;
+
+      // Membership collection lives strictly on surasa-primary
+      match /members/{memberId} {
+        allow get: if isVerifiedUser()
+          && workspaceId == 'surasa-primary'
+          && isValidEmail(memberId)
+          && (
+            (memberId == authEmail() && resource != null && existing().status == 'active')
+            || isWorkspaceOwner()
+          );
+
+        allow list: if isVerifiedUser()
+          && workspaceId == 'surasa-primary'
+          && isWorkspaceOwner();
+
+        allow create: if isVerifiedUser()
+          && workspaceId == 'surasa-primary'
+          && isValidEmail(memberId)
+          && isValidMember(incoming(), memberId)
+          && incoming().uid == ''
+          && incoming().addedByUid == request.auth.uid
+          && incoming().addedByEmail == authEmail()
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isWorkspaceOwner()
+          && (
+            !(incoming().role == 'owner' && incoming().status == 'active')
+            || getAfter(/databases/$(database)/documents/workspaces/surasa-primary).data.ownerCount
+               == get(/databases/$(database)/documents/workspaces/surasa-primary).data.ownerCount + 1
+          );
+
+        allow update: if isVerifiedUser()
+          && workspaceId == 'surasa-primary'
+          && isValidEmail(memberId)
+          && isValidMember(incoming(), memberId)
+          && incoming().email == existing().email
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Branch 1: Verified active member binding their own empty UID on first sign-in
+            (
+              memberId == authEmail()
+              && existing().status == 'active'
+              && existing().uid == ''
+              && incoming().uid == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'displayName', 'updatedAt'])
+            )
+            ||
+            // Branch 2: Active owner updating member role/status/displayName with sole-owner protection
+            (
+              isWorkspaceOwner()
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'displayName', 'role', 'status', 'addedByUid', 'addedByEmail', 'updatedAt'
+              ])
+              && incoming().addedByUid == request.auth.uid
+              && incoming().addedByEmail == authEmail()
+              && (
+                // Case 2a: Was active owner, now demoted or revoked -> must decrement ownerCount and stay >= 1
+                (
+                  existing().role == 'owner' && existing().status == 'active'
+                  && !(incoming().role == 'owner' && incoming().status == 'active')
+                  && getAfter(/databases/$(database)/documents/workspaces/surasa-primary).data.ownerCount
+                     == get(/databases/$(database)/documents/workspaces/surasa-primary).data.ownerCount - 1
+                  && getAfter(/databases/$(database)/documents/workspaces/surasa-primary).data.ownerCount >= 1
+                )
+                ||
+                // Case 2b: Was not active owner, now promoted/reactivated to active owner -> increment ownerCount
+                (
+                  !(existing().role == 'owner' && existing().status == 'active')
+                  && incoming().role == 'owner' && incoming().status == 'active'
+                  && getAfter(/databases/$(database)/documents/workspaces/surasa-primary).data.ownerCount
+                     == get(/databases/$(database)/documents/workspaces/surasa-primary).data.ownerCount + 1
+                )
+                ||
+                // Case 2c: Active-owner status unchanged (e.g. editor <-> viewer)
+                (
+                  (existing().role == 'owner' && existing().status == 'active')
+                  == (incoming().role == 'owner' && incoming().status == 'active')
+                )
+              )
+            )
+          );
+
+        allow delete: if isVerifiedUser()
+          && workspaceId == 'surasa-primary'
+          && isValidEmail(memberId)
+          && isWorkspaceOwner()
+          && (
+            !(existing().role == 'owner' && existing().status == 'active')
+            || (
+              getAfter(/databases/$(database)/documents/workspaces/surasa-primary).data.ownerCount
+                == get(/databases/$(database)/documents/workspaces/surasa-primary).data.ownerCount - 1
+              && getAfter(/databases/$(database)/documents/workspaces/surasa-primary).data.ownerCount >= 1
+            )
+          );
+      }
+
+      // Shared Projects
+      match /projects/{projectId} {
+        allow get: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(projectId)
+          && isActiveMember();
+
+        allow list: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isActiveMember();
+
+        allow create: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(projectId)
+          && isValidProject(incoming())
+          && incoming().version == 1
+          && incoming().createdByUid == request.auth.uid
+          && incoming().updatedByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+            || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+          );
+
+        allow update: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(projectId)
+          && isValidProject(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdByName == existing().createdByName
+          && incoming().isSample == existing().isSample
+          && incoming().version == existing().version + 1
+          && incoming().updatedByUid == request.auth.uid
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Edit core project metadata
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'campaignBrand', 'deliverableType', 'brief',
+              'dueDate', 'priority', 'stage', 'version',
+              'updatedByUid', 'updatedByName', 'updatedAt'
+            ])
+            ||
+            // Action: Update stage (manual stage selector or atomic review approval/changes-requested)
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'stage', 'version', 'updatedByUid', 'updatedByName', 'updatedAt'
+            ])
+            ||
+            // Action: Append AI draft to brief
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'brief', 'version', 'updatedByUid', 'updatedByName', 'updatedAt'
+            ])
+          )
+          && (
+            (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+            || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(projectId)
+          && (
+            (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+            || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+          );
+
+        // Per-item checklist steps
+        match /checklistItems/{itemId} {
+          allow get: if isVerifiedUser()
+            && isValidWorkspaceId(workspaceId)
+            && isValidId(projectId)
+            && isValidId(itemId)
+            && isActiveMember();
+
+          allow list: if isVerifiedUser()
+            && isValidWorkspaceId(workspaceId)
+            && isValidId(projectId)
+            && isActiveMember();
+
+          allow create: if isVerifiedUser()
+            && isValidWorkspaceId(workspaceId)
+            && isValidId(projectId)
+            && isValidId(itemId)
+            && isValidChecklistItem(incoming())
+            && incoming().createdByUid == request.auth.uid
+            && incoming().updatedByUid == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(projectId))
+            && (
+              (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+              || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+            );
+
+          allow update: if isVerifiedUser()
+            && isValidWorkspaceId(workspaceId)
+            && isValidId(projectId)
+            && isValidId(itemId)
+            && isValidChecklistItem(incoming())
+            && incoming().createdAt == existing().createdAt
+            && incoming().createdByUid == existing().createdByUid
+            && incoming().updatedByUid == request.auth.uid
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'label', 'completed', 'order', 'updatedByUid', 'updatedAt'
+            ])
+            && (
+              (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+              || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+            );
+
+          allow delete: if isVerifiedUser()
+            && isValidWorkspaceId(workspaceId)
+            && isValidId(projectId)
+            && isValidId(itemId)
+            && (
+              (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+              || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+            );
+        }
+
+        // Versioned asset reference links
+        match /assetLinks/{assetId} {
+          allow get: if isVerifiedUser()
+            && isValidWorkspaceId(workspaceId)
+            && isValidId(projectId)
+            && isValidId(assetId)
+            && isActiveMember();
+
+          allow list: if isVerifiedUser()
+            && isValidWorkspaceId(workspaceId)
+            && isValidId(projectId)
+            && isActiveMember();
+
+          allow create: if isVerifiedUser()
+            && isValidWorkspaceId(workspaceId)
+            && isValidId(projectId)
+            && isValidId(assetId)
+            && isValidAssetLink(incoming())
+            && incoming().createdByUid == request.auth.uid
+            && incoming().createdAt == request.time
+            && existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(projectId))
+            && (
+              (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+              || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+            );
+
+          allow update: if false;
+
+          allow delete: if isVerifiedUser()
+            && isValidWorkspaceId(workspaceId)
+            && isValidId(projectId)
+            && isValidId(assetId)
+            && (
+              (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+              || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+            );
+        }
+
+        // Immutable review history
+        match /reviews/{reviewId} {
+          allow get: if isVerifiedUser()
+            && isValidWorkspaceId(workspaceId)
+            && isValidId(projectId)
+            && isValidId(reviewId)
+            && isActiveMember();
+
+          allow list: if isVerifiedUser()
+            && isValidWorkspaceId(workspaceId)
+            && isValidId(projectId)
+            && isActiveMember();
+
+          allow create: if isVerifiedUser()
+            && isValidWorkspaceId(workspaceId)
+            && isValidId(projectId)
+            && isValidId(reviewId)
+            && isValidReviewEntry(incoming())
+            && incoming().authorUid == request.auth.uid
+            && incoming().authorEmail == authEmail()
+            && incoming().createdAt == request.time
+            && existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(projectId))
+            && (
+              incoming().action == 'Comment'
+              || (
+                incoming().action == 'Approve'
+                && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(projectId)).data.stage == 'Approved'
+                && (
+                  (
+                    exists(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(projectId))
+                    && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(projectId)).data.version
+                       == get(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(projectId)).data.version + 1
+                  )
+                  || (
+                    !exists(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(projectId))
+                    && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(projectId)).data.version == 1
+                  )
+                )
+              )
+              || (
+                incoming().action == 'Request Changes'
+                && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(projectId)).data.stage == 'Changes Requested'
+                && (
+                  (
+                    exists(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(projectId))
+                    && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(projectId)).data.version
+                       == get(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(projectId)).data.version + 1
+                  )
+                  || (
+                    !exists(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(projectId))
+                    && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(projectId)).data.version == 1
+                  )
+                )
+              )
+            )
+            && (
+              (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+              || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+            );
+
+          allow update, delete: if false;
+        }
+      }
+    }
+  }
+}

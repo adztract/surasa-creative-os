@@ -1,0 +1,386 @@
+{
+  "entities": {
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Private Surasa Creative OS workspace root document tracking workspace metadata and active owner count.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Display name of the workspace.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "ownerCount": {
+          "type": "integer",
+          "description": "Atomic count of active owners; must remain >= 1 to protect the sole owner."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the workspace was initialized."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last workspace metadata or owner-count update."
+        }
+      },
+      "required": ["name", "ownerCount", "createdAt", "updatedAt"]
+    },
+    "WorkspaceMember": {
+      "title": "WorkspaceMember",
+      "description": "Exact verified-Google-email membership record controlling owner, editor, or viewer access.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Exact lowercase verified Google email matching the document ID.",
+          "minLength": 5,
+          "maxLength": 254,
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name captured on invite or updated when the verified member signs in.",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "editor", "viewer"],
+          "description": "Role-based access tier within the workspace."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "revoked"],
+          "description": "Current membership status; revocation immediately denies all workspace access."
+        },
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID bound on the member's first verified sign-in, or empty string prior to first sign-in.",
+          "maxLength": 128
+        },
+        "addedByUid": {
+          "type": "string",
+          "description": "UID of the owner who added or updated this membership.",
+          "maxLength": 128
+        },
+        "addedByEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email of the owner or bootstrap identity that added this member.",
+          "minLength": 5,
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the membership record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the membership record was last modified."
+        }
+      },
+      "required": [
+        "email",
+        "displayName",
+        "role",
+        "status",
+        "uid",
+        "addedByUid",
+        "addedByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "Shared creative production project document with optimistic concurrency version tracking.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Project title.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "campaignBrand": {
+          "type": "string",
+          "description": "Campaign or brand name.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "deliverableType": {
+          "type": "string",
+          "enum": ["Packaging", "Social", "Video", "Print"],
+          "description": "Primary deliverable format."
+        },
+        "brief": {
+          "type": "string",
+          "description": "Creative brief Markdown or plain text.",
+          "maxLength": 20000
+        },
+        "dueDate": {
+          "type": "string",
+          "description": "Target due date in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["High", "Medium", "Low"],
+          "description": "Production priority level."
+        },
+        "stage": {
+          "type": "string",
+          "enum": ["Brief", "In Design", "In Review", "Changes Requested", "Approved", "Delivered"],
+          "description": "Current workflow stage."
+        },
+        "isSample": {
+          "type": "boolean",
+          "description": "True only for demo or imported sample records."
+        },
+        "version": {
+          "type": "integer",
+          "description": "Monotonically increasing optimistic concurrency version starting at 1."
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "Immutable Firebase Auth UID of the creator.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdByName": {
+          "type": "string",
+          "description": "Display name or email of the creator.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "updatedByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the last editor.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedByName": {
+          "type": "string",
+          "description": "Display name or email of the last editor.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest metadata or stage update."
+        }
+      },
+      "required": [
+        "name",
+        "campaignBrand",
+        "deliverableType",
+        "brief",
+        "dueDate",
+        "priority",
+        "stage",
+        "isSample",
+        "version",
+        "createdByUid",
+        "createdByName",
+        "updatedByUid",
+        "updatedByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChecklistItem": {
+      "title": "ChecklistItem",
+      "description": "Individual deliverable or preflight checklist step stored as its own document to prevent concurrent overwrites.",
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "description": "Checklist item description.",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "Completion flag."
+        },
+        "order": {
+          "type": "integer",
+          "description": "Display sort index."
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "Immutable UID of the member who added this step.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedByUid": {
+          "type": "string",
+          "description": "UID of the member who last toggled or edited this step.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last update."
+        }
+      },
+      "required": [
+        "label",
+        "completed",
+        "order",
+        "createdByUid",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AssetLink": {
+      "title": "AssetLink",
+      "description": "Versioned external http(s) asset or proof link stored as an independent subcollection document.",
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "description": "Asset label.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "description": "Validated http(s) external link.",
+          "minLength": 8,
+          "maxLength": 1000,
+          "pattern": "^https?://.+"
+        },
+        "version": {
+          "type": "string",
+          "description": "Asset version tag (e.g. v1.0).",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "UID of the member who attached this link.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdByName": {
+          "type": "string",
+          "description": "Display name of the member who attached this link.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        }
+      },
+      "required": [
+        "label",
+        "url",
+        "version",
+        "createdByUid",
+        "createdByName",
+        "createdAt"
+      ]
+    },
+    "ReviewEntry": {
+      "title": "ReviewEntry",
+      "description": "Immutable review, approval, or change request record with server timestamp and verified reviewer identity.",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["Comment", "Approve", "Request Changes"],
+          "description": "Review decision or comment type."
+        },
+        "authorUid": {
+          "type": "string",
+          "description": "Verified Firebase Auth UID of the reviewer.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Display name of the reviewer.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "authorEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Google email of the reviewer.",
+          "minLength": 5,
+          "maxLength": 254,
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$"
+        },
+        "note": {
+          "type": "string",
+          "description": "Review feedback or approval note.",
+          "maxLength": 4000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp of the review."
+        }
+      },
+      "required": [
+        "action",
+        "authorUid",
+        "authorName",
+        "authorEmail",
+        "note",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Workspace root documents ('surasa-primary' for production and 'surasa-demo' for isolated demo sandbox)."
+    },
+    "/workspaces/{workspaceId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/WorkspaceMember" },
+      "description": "Verified Google email membership records with owner/editor/viewer roles."
+    },
+    "/workspaces/{workspaceId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "Shared creative projects belonging to the workspace."
+    },
+    "/workspaces/{workspaceId}/projects/{projectId}/checklistItems/{itemId}": {
+      "schema": { "$ref": "#/entities/ChecklistItem" },
+      "description": "Per-item deliverable and preflight checklist records."
+    },
+    "/workspaces/{workspaceId}/projects/{projectId}/assetLinks/{assetId}": {
+      "schema": { "$ref": "#/entities/AssetLink" },
+      "description": "Versioned external http(s) asset reference links."
+    },
+    "/workspaces/{workspaceId}/projects/{projectId}/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/ReviewEntry" },
+      "description": "Immutable review history entries with verified reviewer identity and server timestamps."
+    }
+  }
+}
