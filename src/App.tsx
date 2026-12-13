@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Bell, Loader2, Menu, RefreshCw } from "lucide-react";
+import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from "firebase/auth";
 import { AIStudioView } from "./components/AIStudioView";
 import { ActivityNotificationsView } from "./components/ActivityNotificationsView";
@@ -12,6 +12,7 @@ import { ProjectFormModal, type ProjectFormValues } from "./components/ProjectFo
 import { ProjectsView } from "./components/ProjectsView";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar } from "./components/Sidebar";
+import { WorkspaceHeader } from "./components/WorkspaceHeader";
 import { TasksView } from "./components/TasksView";
 import {
   StaleEditError,
@@ -133,6 +134,7 @@ export default function App() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<Project | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   const reconciledKeysRef = useRef<Set<string>>(new Set());
 
@@ -556,7 +558,9 @@ export default function App() {
 
   const handleFilterByStage = (stage: ProjectStage) => {
     setStageFilter(stage);
-    setActiveView("projects");
+    setTypeFilter("All");
+    setSearchQuery("");
+    handleNavigate("projects");
   };
 
   const handleOpenCreateModal = () => {
@@ -743,7 +747,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#FAF8F5] text-slate-900 lg:flex">
+    <div className="workspace-shell">
       <Sidebar
         activeView={activeView}
         onNavigate={handleNavigate}
@@ -751,6 +755,9 @@ export default function App() {
         openTaskCount={openTaskCount}
         inboxPendingCount={inboxPendingCount}
         unreadNotificationCount={unreadNotificationCount}
+        memberCount={effectiveRoster.filter((member) => member.status === "active").length}
+        collapsed={sidebarCollapsed}
+        onToggleCollapsed={() => setSidebarCollapsed((collapsed) => !collapsed)}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         session={session}
@@ -760,35 +767,18 @@ export default function App() {
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Compact Mobile Top Bar */}
-        <header className="flex items-center justify-between border-b border-slate-900/15 bg-[#0B132B] px-4 py-3 text-white lg:hidden">
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(true)}
-            aria-label="Open workspace navigation"
-            className="rounded p-1.5 text-slate-200 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-indigo-400"
-          >
-            <Menu className="h-5 w-5" aria-hidden="true" />
-          </button>
-          <span className="text-sm font-semibold tracking-tight whitespace-nowrap">
-            Surasa Creative OS
-          </span>
-          <button
-            type="button"
-            onClick={() => handleNavigate("activity")}
-            aria-label={`Open activity and notifications (${unreadNotificationCount} unread)`}
-            className="relative rounded p-1.5 text-slate-200 hover:bg-white/10"
-          >
-            <Bell className="h-5 w-5" aria-hidden="true" />
-            {unreadNotificationCount > 0 && (
-              <span className="absolute -right-0.5 -top-0.5 rounded bg-amber-400 px-1 text-[10px] font-mono font-semibold text-slate-950">
-                {unreadNotificationCount}
-              </span>
-            )}
-          </button>
-        </header>
+        <WorkspaceHeader
+          projects={projects}
+          tasks={tasks}
+          unreadCount={unreadNotificationCount}
+          syncState={connectionError ? "error" : projectsLoading || tasksLoading ? "syncing" : "ready"}
+          onOpenMenu={() => setMobileMenuOpen(true)}
+          onOpenActivity={() => handleNavigate("activity")}
+          onOpenProject={handleOpenProject}
+          onOpenTask={handleOpenTaskInTasksView}
+        />
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-8 sm:py-8">
+        <main className="workspace-main">
           {workspaceId === "surasa-demo" && (
             <div
               role="status"
@@ -845,11 +835,20 @@ export default function App() {
                 <DashboardView
                   projects={projects}
                   canEdit={canEdit}
-                  workspaceId={workspaceId}
+                  tasks={tasks}
+                  tasksLoading={tasksLoading}
+                  displayName={session.displayName}
                   onOpenProject={handleOpenProject}
                   onFilterByStage={handleFilterByStage}
                   onOpenCreateModal={handleOpenCreateModal}
-                  onGoToProjects={() => handleNavigate("projects")}
+                  onGoToProjects={() => {
+                    setStageFilter("All");
+                    setTypeFilter("All");
+                    setSearchQuery("");
+                    handleNavigate("projects");
+                  }}
+                  onGoToPlanner={() => handleNavigate("planner")}
+                  onOpenTask={handleOpenTaskInTasksView}
                 />
               )}
 
