@@ -1,5 +1,9 @@
 # Surasa Creative OS
 
+[Open the shared workspace in Google AI Studio](https://aistudio.google.com/apps/937b3882-a69b-4bc5-9dfa-615d2093168f?showAssistant=true&showPreview=true)
+
+[Open the previous browser-only app to export a legacy backup](https://aistudio.google.com/apps/04b22754-5140-4ac7-92a1-5938f0319b1a?showPreview=true&showAssistant=true)
+
 Internal creative production workspace for **Surasa Lanka (Pvt) Ltd**, backed by **Firebase Authentication (Google Sign-In)**, **Cloud Firestore**, and a **server-verified Gemini AI Studio** endpoint supporting Packaging, Social, Video, and Print campaigns.
 
 ## Features
