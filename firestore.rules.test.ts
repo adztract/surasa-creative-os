@@ -39,3 +39,25 @@ test("Dirty Dozen #10, #11, #12: safe http(s) URLs, immutable reviews, atomic re
   assert.match(rules, /incoming\(\)\.action\s*==\s*'Approve'\s*&&\s*getAfter\(.*\)\.data\.stage\s*==\s*'Approved'/s);
   assert.match(rules, /incoming\(\)\.action\s*==\s*'Request Changes'\s*&&\s*getAfter\(.*\)\.data\.stage\s*==\s*'Changes Requested'/s);
 });
+
+test("Phase 02 #13: tasks enforce RBAC (editor/owner write, demo owner-only), version lock, and valid project link", () => {
+  assert.match(rules, /match\s+\/tasks\/\{taskId\}/);
+  assert.match(rules, /isValidTask\(incoming\(\)\)/);
+  assert.match(rules, /incoming\(\)\.projectId\s*==\s*''\s*\|\|\s*existsAfter\(\/databases\/\$\(database\)\/documents\/workspaces\/\$\(workspaceId\)\/projects\/\$\(incoming\(\)\.projectId\)\)/);
+});
+
+test("Phase 02 #14: inboxRequests lock conversion after Converted and enforce atomic project creation", () => {
+  assert.match(rules, /match\s+\/inboxRequests\/\{requestId\}/);
+  assert.match(rules, /existing\(\)\.triageStatus\s*!=\s*'Converted'/);
+  assert.match(rules, /incoming\(\)\.convertedProjectId\s*==\s*'from-req-'\s*\+\s*requestId/);
+  assert.match(rules, /existsAfter\(\/databases\/\$\(database\)\/documents\/workspaces\/\$\(workspaceId\)\/projects\/\$\(incoming\(\)\.convertedProjectId\)\)/);
+});
+
+test("Phase 02 #15 & #16: activityEvents are immutable and notifications enforce strict recipient privacy + self-only app-open due reminders", () => {
+  assert.match(rules, /match\s+\/activityEvents\/\{eventId\}/);
+  assert.match(rules, /match\s+\/notifications\/\{notificationId\}/);
+  assert.match(rules, /existing\(\)\.recipientEmail\s*==\s*authEmail\(\)/);
+  assert.match(rules, /incoming\(\)\.type\s+in\s+\['due_soon',\s*'overdue'\]\s*&&\s*incoming\(\)\.recipientEmail\s*==\s*authEmail\(\)\s*&&\s*isActiveMember\(\)/);
+  assert.match(rules, /incoming\(\)\.diff\(existing\(\)\)\.affectedKeys\(\)\.hasOnly\(\['read',\s*'updatedAt'\]\)/);
+  assert.match(rules, /match\s+\/roster\/\{rosterId\}/);
+});

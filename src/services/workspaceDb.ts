@@ -23,6 +23,7 @@ import {
   handleFirestoreError,
 } from "../firebase";
 import type {
+  ActivityEventType,
   AssetLink,
   AuthenticatedSession,
   ChecklistItem,
@@ -31,6 +32,7 @@ import type {
   ProjectStage,
   ReviewActionType,
   ReviewEntry,
+  RosterEntry,
   WorkspaceId,
   WorkspaceMember,
 } from "../types";
@@ -194,10 +196,11 @@ export async function upsertWorkspaceMember(
   if (!EMAIL_PATTERN.test(email) || email.length < 5 || email.length > 254) {
     throw new Error("Enter a valid verified Google email address.");
   }
-  const displayName = clampStr(input.displayName || email.split("@")[0] || email, 120);
+  const displayName = clampStr(input.displayName || email.split("@")[0] || email, 120) || email;
   const path = `workspaces/surasa-primary/members/${email}`;
   const wsRef = doc(db, "workspaces", "surasa-primary");
   const memberRef = doc(db, "workspaces", "surasa-primary", "members", email);
+  const rosterRef = doc(db, "workspaces", "surasa-primary", "roster", email);
 
   try {
     await runTransaction(db, async (tx) => {
@@ -209,6 +212,8 @@ export async function upsertWorkspaceMember(
       const currentOwnerCount = typeof wsData.ownerCount === "number" ? wsData.ownerCount : 1;
 
       const existingSnap = await tx.get(memberRef);
+      const rosterSnap = await tx.get(rosterRef);
+
       if (!existingSnap.exists()) {
         const nextOwnerCount =
           input.role === "owner" ? currentOwnerCount + 1 : currentOwnerCount;
@@ -229,6 +234,22 @@ export async function upsertWorkspaceMember(
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+        if (!rosterSnap.exists()) {
+          tx.set(rosterRef, {
+            email,
+            displayName,
+            role: input.role,
+            status: "active",
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.update(rosterRef, {
+            displayName,
+            role: input.role,
+            status: "active",
+            updatedAt: serverTimestamp(),
+          });
+        }
         return;
       }
 
@@ -261,6 +282,23 @@ export async function upsertWorkspaceMember(
         addedByEmail: actor.email,
         updatedAt: serverTimestamp(),
       });
+
+      if (!rosterSnap.exists()) {
+        tx.set(rosterRef, {
+          email,
+          displayName,
+          role: input.role,
+          status: "active",
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.update(rosterRef, {
+          displayName,
+          role: input.role,
+          status: "active",
+          updatedAt: serverTimestamp(),
+        });
+      }
     });
   } catch (error) {
     if (error instanceof Error && error.message.includes("sole active owner")) {
@@ -278,11 +316,13 @@ export async function revokeWorkspaceMember(
   const path = `workspaces/surasa-primary/members/${email}`;
   const wsRef = doc(db, "workspaces", "surasa-primary");
   const memberRef = doc(db, "workspaces", "surasa-primary", "members", email);
+  const rosterRef = doc(db, "workspaces", "surasa-primary", "roster", email);
 
   try {
     await runTransaction(db, async (tx) => {
       const wsSnap = await tx.get(wsRef);
       const memberSnap = await tx.get(memberRef);
+      const rosterSnap = await tx.get(rosterRef);
       if (!wsSnap.exists() || !memberSnap.exists()) {
         throw new Error("Member record not found.");
       }
@@ -310,6 +350,13 @@ export async function revokeWorkspaceMember(
         addedByEmail: actor.email,
         updatedAt: serverTimestamp(),
       });
+
+      if (rosterSnap.exists()) {
+        tx.update(rosterRef, {
+          status: "revoked",
+          updatedAt: serverTimestamp(),
+        });
+      }
     });
   } catch (error) {
     if (error instanceof Error && error.message.includes("sole active owner")) {
@@ -324,11 +371,13 @@ export async function removeWorkspaceMember(targetEmail: string): Promise<void> 
   const path = `workspaces/surasa-primary/members/${email}`;
   const wsRef = doc(db, "workspaces", "surasa-primary");
   const memberRef = doc(db, "workspaces", "surasa-primary", "members", email);
+  const rosterRef = doc(db, "workspaces", "surasa-primary", "roster", email);
 
   try {
     await runTransaction(db, async (tx) => {
       const wsSnap = await tx.get(wsRef);
       const memberSnap = await tx.get(memberRef);
+      const rosterSnap = await tx.get(rosterRef);
       if (!wsSnap.exists() || !memberSnap.exists()) return;
 
       const currentOwnerCount =
@@ -349,12 +398,62 @@ export async function removeWorkspaceMember(targetEmail: string): Promise<void> 
       }
 
       tx.delete(memberRef);
+      if (rosterSnap.exists()) {
+        tx.delete(rosterRef);
+      }
     });
   } catch (error) {
     if (error instanceof Error && error.message.includes("sole active owner")) {
       throw error;
     }
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function syncPrimaryRosterFromMembers(
+  members: WorkspaceMember[],
+  existingRoster: RosterEntry[]
+): Promise<void> {
+  const rosterMap = new Map(existingRoster.map((r) => [r.email, r]));
+  const batch = writeBatch(db);
+  let changes = 0;
+
+  for (const m of members) {
+    const displayName = clampStr(m.displayName || m.email.split("@")[0] || m.email, 120) || m.email;
+    const prev = rosterMap.get(m.email);
+    if (
+      !prev ||
+      prev.displayName !== displayName ||
+      prev.role !== m.role ||
+      prev.status !== m.status
+    ) {
+      const ref = doc(db, "workspaces", "surasa-primary", "roster", m.email);
+      if (!prev) {
+        batch.set(ref, {
+          email: m.email,
+          displayName,
+          role: m.role,
+          status: m.status,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.update(ref, {
+          displayName,
+          role: m.role,
+          status: m.status,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      changes += 1;
+    }
+  }
+
+  if (changes > 0) {
+    try {
+      await batch.commit();
+    } catch (error) {
+      console.warn("Could not sync roster directory:", error);
+    }
   }
 }
 
@@ -612,6 +711,24 @@ export async function createSharedProject(
       });
     });
 
+    const actId = makeSafeId("act");
+    const actRef = doc(db, "workspaces", workspaceId, "activityEvents", actId);
+    batch.set(actRef, {
+      eventType: "project_created" satisfies ActivityEventType,
+      entityType: "project",
+      entityId: projectId,
+      entityTitle: clampStr(values.name, 160),
+      projectId,
+      summary: clampStr(
+        `Created project "${values.name}" (${values.deliverableType}) due ${values.dueDate}`,
+        500
+      ),
+      actorUid: actor.uid,
+      actorName: actor.displayName,
+      actorEmail: actor.email,
+      createdAt: serverTimestamp(),
+    });
+
     await batch.commit();
     return projectId;
   } catch (error) {
@@ -657,6 +774,23 @@ export async function updateSharedProjectMetadata(
         updatedByName: actor.displayName,
         updatedAt: serverTimestamp(),
       });
+
+      const actRef = doc(db, "workspaces", workspaceId, "activityEvents", makeSafeId("act"));
+      tx.set(actRef, {
+        eventType: "project_updated" satisfies ActivityEventType,
+        entityType: "project",
+        entityId: projectId,
+        entityTitle: clampStr(values.name, 160),
+        projectId,
+        summary: clampStr(
+          `Updated project details (stage: ${values.stage}, due: ${values.dueDate.trim()})`,
+          500
+        ),
+        actorUid: actor.uid,
+        actorName: actor.displayName,
+        actorEmail: actor.email,
+        createdAt: serverTimestamp(),
+      });
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, projectPath);
@@ -694,6 +828,20 @@ export async function updateSharedProjectStage(
         updatedByUid: actor.uid,
         updatedByName: actor.displayName,
         updatedAt: serverTimestamp(),
+      });
+
+      const actRef = doc(db, "workspaces", workspaceId, "activityEvents", makeSafeId("act"));
+      tx.set(actRef, {
+        eventType: "project_stage_changed" satisfies ActivityEventType,
+        entityType: "project",
+        entityId: projectId,
+        entityTitle: clampStr(String(data.name ?? "Project"), 160) || "Project",
+        projectId,
+        summary: clampStr(`Moved project stage to ${nextStage}`, 500),
+        actorUid: actor.uid,
+        actorName: actor.displayName,
+        actorEmail: actor.email,
+        createdAt: serverTimestamp(),
       });
     });
   } catch (error) {
@@ -884,7 +1032,8 @@ export async function recordSharedReview(
 
   try {
     if (input.action === "Comment") {
-      await setDoc(reviewRef, {
+      const batch = writeBatch(db);
+      batch.set(reviewRef, {
         action: "Comment",
         authorUid: actor.uid,
         authorName: actor.displayName,
@@ -892,6 +1041,20 @@ export async function recordSharedReview(
         note: noteText,
         createdAt: serverTimestamp(),
       });
+      const actRef = doc(db, "workspaces", workspaceId, "activityEvents", makeSafeId("act"));
+      batch.set(actRef, {
+        eventType: "review_recorded" satisfies ActivityEventType,
+        entityType: "project",
+        entityId: projectId,
+        entityTitle: "Project Review",
+        projectId,
+        summary: clampStr(`Comment posted on project review`, 500),
+        actorUid: actor.uid,
+        actorName: actor.displayName,
+        actorEmail: actor.email,
+        createdAt: serverTimestamp(),
+      });
+      await batch.commit();
       return;
     }
 
@@ -926,6 +1089,23 @@ export async function recordSharedReview(
         authorName: actor.displayName,
         authorEmail: actor.email,
         note: noteText,
+        createdAt: serverTimestamp(),
+      });
+
+      const actRef = doc(db, "workspaces", workspaceId, "activityEvents", makeSafeId("act"));
+      tx.set(actRef, {
+        eventType: "review_recorded" satisfies ActivityEventType,
+        entityType: "project",
+        entityId: projectId,
+        entityTitle: clampStr(String(data.name ?? "Project"), 160) || "Project",
+        projectId,
+        summary: clampStr(
+          `${input.action} recorded — stage moved to ${nextStage}`,
+          500
+        ),
+        actorUid: actor.uid,
+        actorName: actor.displayName,
+        actorEmail: actor.email,
         createdAt: serverTimestamp(),
       });
     });

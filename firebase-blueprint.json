@@ -97,6 +97,43 @@
         "updatedAt"
       ]
     },
+    "RosterEntry": {
+      "title": "RosterEntry",
+      "description": "Workspace-readable active teammate directory entry used for task assignment and filtering without exposing owner-only member audit fields.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Lowercase verified Google email matching the document ID.",
+          "minLength": 5,
+          "maxLength": 254,
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Teammate display name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "editor", "viewer"],
+          "description": "Workspace role."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "revoked"],
+          "description": "Membership status."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last roster sync."
+        }
+      },
+      "required": ["email", "displayName", "role", "status", "updatedAt"]
+    },
     "Project": {
       "title": "Project",
       "description": "Shared creative production project document with optimistic concurrency version tracking.",
@@ -355,6 +392,432 @@
         "note",
         "createdAt"
       ]
+    },
+    "WorkspaceTask": {
+      "title": "WorkspaceTask",
+      "description": "Operational production task linked optionally to a project, supporting assignment, Colombo-date scheduling, priority, status, archive, and optimistic version checks.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Task title.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional task notes or production instructions.",
+          "maxLength": 4000
+        },
+        "projectId": {
+          "type": "string",
+          "description": "Optional linked project ID, or empty string for standalone operations tasks.",
+          "maxLength": 128
+        },
+        "projectName": {
+          "type": "string",
+          "description": "Cached project display title when linked.",
+          "maxLength": 160
+        },
+        "assigneeEmail": {
+          "type": "string",
+          "description": "Lowercase verified email of assigned member, or empty string if unassigned.",
+          "maxLength": 254
+        },
+        "assigneeName": {
+          "type": "string",
+          "description": "Display name of assigned member, or empty string.",
+          "maxLength": 120
+        },
+        "dueDate": {
+          "type": "string",
+          "description": "Due date YYYY-MM-DD (Asia/Colombo calendar date) or empty string.",
+          "maxLength": 10
+        },
+        "scheduledDate": {
+          "type": "string",
+          "description": "Planned work date YYYY-MM-DD (Asia/Colombo) or empty string.",
+          "maxLength": 10
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["High", "Medium", "Low"],
+          "description": "Manual priority level."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Todo", "In Progress", "Blocked", "Done"],
+          "description": "Task execution status."
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "Whether the task is archived from active views."
+        },
+        "version": {
+          "type": "integer",
+          "description": "Optimistic concurrency version starting at 1."
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "Immutable creator UID.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdByName": {
+          "type": "string",
+          "description": "Immutable creator name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "updatedByUid": {
+          "type": "string",
+          "description": "Last editor UID.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedByName": {
+          "type": "string",
+          "description": "Last editor name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "title",
+        "description",
+        "projectId",
+        "projectName",
+        "assigneeEmail",
+        "assigneeName",
+        "dueDate",
+        "scheduledDate",
+        "priority",
+        "status",
+        "archived",
+        "version",
+        "createdByUid",
+        "createdByName",
+        "updatedByUid",
+        "updatedByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InboxRequest": {
+      "title": "InboxRequest",
+      "description": "Internal campaign or artwork work request triaged before idempotent conversion into a Project.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Request title.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "requesterName": {
+          "type": "string",
+          "description": "Internal requester or brand stakeholder name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "campaignBrand": {
+          "type": "string",
+          "description": "Target campaign or brand.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "deliverableType": {
+          "type": "string",
+          "enum": ["Packaging", "Social", "Video", "Print"],
+          "description": "Requested deliverable format."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Request details and scope.",
+          "maxLength": 10000
+        },
+        "requestedDueDate": {
+          "type": "string",
+          "description": "Requested due date in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["High", "Medium", "Low"],
+          "description": "Requested priority."
+        },
+        "triageStatus": {
+          "type": "string",
+          "enum": ["New", "Triaged", "Needs Info", "Converted", "Declined"],
+          "description": "Inbox triage status."
+        },
+        "triageNote": {
+          "type": "string",
+          "description": "Triage notes or decline reason.",
+          "maxLength": 2000
+        },
+        "convertedProjectId": {
+          "type": "string",
+          "description": "Deterministic project ID once converted, or empty string.",
+          "maxLength": 128
+        },
+        "version": {
+          "type": "integer",
+          "description": "Optimistic concurrency version starting at 1."
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "Immutable creator UID.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdByName": {
+          "type": "string",
+          "description": "Immutable creator name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "updatedByUid": {
+          "type": "string",
+          "description": "Last editor UID.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedByName": {
+          "type": "string",
+          "description": "Last editor name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last triage or conversion update."
+        }
+      },
+      "required": [
+        "title",
+        "requesterName",
+        "campaignBrand",
+        "deliverableType",
+        "summary",
+        "requestedDueDate",
+        "priority",
+        "triageStatus",
+        "triageNote",
+        "convertedProjectId",
+        "version",
+        "createdByUid",
+        "createdByName",
+        "updatedByUid",
+        "updatedByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ActivityEvent": {
+      "title": "ActivityEvent",
+      "description": "Immutable workspace-wide audit history entry for tasks, inbox triage/conversion, projects, and reviews.",
+      "type": "object",
+      "properties": {
+        "eventType": {
+          "type": "string",
+          "enum": [
+            "task_created",
+            "task_updated",
+            "task_completed",
+            "task_reopened",
+            "task_archived",
+            "task_rescheduled",
+            "inbox_created",
+            "inbox_triaged",
+            "inbox_converted",
+            "project_created",
+            "project_updated",
+            "project_stage_changed",
+            "review_recorded"
+          ],
+          "description": "Structured workspace event type."
+        },
+        "entityType": {
+          "type": "string",
+          "enum": ["task", "project", "inbox"],
+          "description": "Target entity type."
+        },
+        "entityId": {
+          "type": "string",
+          "description": "Target entity document ID.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "entityTitle": {
+          "type": "string",
+          "description": "Title of the affected item.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "projectId": {
+          "type": "string",
+          "description": "Related project ID if applicable, or empty string.",
+          "maxLength": 128
+        },
+        "summary": {
+          "type": "string",
+          "description": "Human-readable summary of the event.",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "actorUid": {
+          "type": "string",
+          "description": "Verified UID of the acting member.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "actorName": {
+          "type": "string",
+          "description": "Display name of the acting member.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "actorEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified lowercase email of the acting member.",
+          "minLength": 5,
+          "maxLength": 254,
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp."
+        }
+      },
+      "required": [
+        "eventType",
+        "entityType",
+        "entityId",
+        "entityTitle",
+        "projectId",
+        "summary",
+        "actorUid",
+        "actorName",
+        "actorEmail",
+        "createdAt"
+      ]
+    },
+    "WorkspaceNotification": {
+      "title": "WorkspaceNotification",
+      "description": "Recipient-private in-app notification for task assignment/reassignment and app-open due/overdue reminders with deterministic deduplication.",
+      "type": "object",
+      "properties": {
+        "recipientEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Exact lowercase verified Google email of the sole authorized recipient.",
+          "minLength": 5,
+          "maxLength": 254,
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["assignment", "reassignment", "due_soon", "overdue"],
+          "description": "Notification trigger category."
+        },
+        "dedupeKey": {
+          "type": "string",
+          "description": "Deterministic deduplication key matching the document ID pattern.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Short notification headline.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "message": {
+          "type": "string",
+          "description": "Notification detail text.",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "targetType": {
+          "type": "string",
+          "enum": ["task", "project"],
+          "description": "Target route entity type."
+        },
+        "targetId": {
+          "type": "string",
+          "description": "Target task or project ID.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "projectId": {
+          "type": "string",
+          "description": "Related project ID if applicable, or empty string.",
+          "maxLength": 128
+        },
+        "read": {
+          "type": "boolean",
+          "description": "Whether the recipient has marked this notification read."
+        },
+        "actorUid": {
+          "type": "string",
+          "description": "Verified UID of the user who triggered the notification.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "actorName": {
+          "type": "string",
+          "description": "Display name of the triggering user.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation or mark-read."
+        }
+      },
+      "required": [
+        "recipientEmail",
+        "type",
+        "dedupeKey",
+        "title",
+        "message",
+        "targetType",
+        "targetId",
+        "projectId",
+        "read",
+        "actorUid",
+        "actorName",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -364,7 +827,11 @@
     },
     "/workspaces/{workspaceId}/members/{memberId}": {
       "schema": { "$ref": "#/entities/WorkspaceMember" },
-      "description": "Verified Google email membership records with owner/editor/viewer roles."
+      "description": "Owner-managed verified Google email membership records with owner/editor/viewer roles."
+    },
+    "/workspaces/{workspaceId}/roster/{rosterId}": {
+      "schema": { "$ref": "#/entities/RosterEntry" },
+      "description": "Workspace-readable teammate directory synced by owners for assignee selection."
     },
     "/workspaces/{workspaceId}/projects/{projectId}": {
       "schema": { "$ref": "#/entities/Project" },
@@ -381,6 +848,22 @@
     "/workspaces/{workspaceId}/projects/{projectId}/reviews/{reviewId}": {
       "schema": { "$ref": "#/entities/ReviewEntry" },
       "description": "Immutable review history entries with verified reviewer identity and server timestamps."
+    },
+    "/workspaces/{workspaceId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/WorkspaceTask" },
+      "description": "Shared workspace and project tasks with Colombo-date scheduling and version locking."
+    },
+    "/workspaces/{workspaceId}/inboxRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/InboxRequest" },
+      "description": "Internal work requests with triage states and atomic request-to-project conversion."
+    },
+    "/workspaces/{workspaceId}/activityEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/ActivityEvent" },
+      "description": "Immutable workspace-wide audit activity log."
+    },
+    "/workspaces/{workspaceId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/WorkspaceNotification" },
+      "description": "Recipient-private in-app notifications for assignments and app-open due/overdue reminders."
     }
   }
 }

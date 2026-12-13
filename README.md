@@ -8,12 +8,26 @@ Internal creative production workspace for **Surasa Lanka (Pvt) Ltd**, backed by
 
 ## Features
 
+### Phase 01 — Shared Production Workspace
 - **Private Role-Based Team Workspace**: Verified Google Sign-In with `owner`, `editor`, and `viewer` roles enforced across both Firestore Security Rules and server API routes. Signed-out users, unverified emails, and uninvited accounts are denied all reads and writes.
 - **Concurrent-Safe Shared Persistence**: Projects live in `/workspaces/surasa-primary/projects` with optimistic concurrency `version` checks, while checklist steps, asset reference links, and immutable review logs are stored in separate subcollections so simultaneous teammate edits do not overwrite one another.
-- **Production Dashboard & Registry**: Real-time counts by stage (`Brief`, `In Design`, `In Review`, `Changes Requested`, `Approved`, `Delivered`), preflight readiness metrics, chronological deadlines, search, and filters derived directly from shared Firestore records.
-- **Project Detail Workspace**: Creative brief, per-item checklist, validated `http(s)` asset links, verified-identity review log with `serverTimestamp()`, atomic **Approve** / **Request Changes** stage transitions, **Stale-Edit Conflict** protection, and **Markdown (.md) export**.
+- **Production Dashboard & Project Detail**: Real-time stage counts (`Brief`, `In Design`, `In Review`, `Changes Requested`, `Approved`, `Delivered`), preflight readiness metrics, chronological deadlines, verified-identity review log with `serverTimestamp()`, atomic **Approve** / **Request Changes** stage transitions, **Stale-Edit Conflict** protection, and **Markdown (.md) export**.
 - **AI Studio (Server-Side Gemini)**: Generate Creative Briefs, Social Captions, or Shot Lists in **English** or **Sinhala** via `POST /api/ai/generate` (requires verified Google ID token and active `owner` or `editor` role).
 - **Owner-Only Migration & Isolated Demo Sandbox**: Owners can import JSON backups from the previous browser-only MVP with validation and collision preview (no automatic browser uploads or auto-seeding), and optionally seed sample records into an isolated `surasa-demo` workspace.
+
+### Phase 02 — Daily Operations Engine
+- **Operational Tasks & Per-Project Tasks**: Create/edit standalone or project-linked tasks in **Tasks** and inside **Project Detail**, assign teammates from the workspace-readable `roster` directory, set due/scheduled dates, priority (`High`/`Medium`/`Low`), status (`Todo`/`In Progress`/`Blocked`/`Done`), quick complete/reopen, archive/restore, and filter by assignee, status, or project. Optimistic `version` locks reject stale concurrent updates.
+- **Smart Priority Engine**: Deterministic ranking combining overdue/due urgency (calculated in `Asia/Colombo`), manual priority, and status (`In Progress` / `Todo` / `Blocked` / `Done` separation), with stable total tie-breaking and a visible ranking reason on every task.
+- **Daily Planner & Weekly Calendar**: Today/date navigation and Monday–Sunday weekly grid combining task schedules/deadlines with active project deadlines using consistent `Asia/Colombo` (UTC+05:30) day boundaries and inline rescheduling for editors/owners.
+- **Work Inbox & Idempotent Conversion**: Submit, filter, and triage internal creative requests (`New`, `Triaged`, `Needs Info`, `Declined`, `Converted`). Includes a **reversible Draft Project Preview** modal before executing an atomic, idempotent conversion (`from-req-{requestId}`) into a shared project with initial checklist items.
+- **Workspace Activity History & Private In-App Notifications**: Immutable `activityEvents` audit log across tasks, inbox requests, and projects, paired with strictly recipient-private `notifications` (`recipientEmail == authEmail()`) for assignments, reassignments, and deduplicated due-soon/overdue reminders, with unread badge, mark-read/mark-all-read, and deep links.
+
+## Operational Behavior & Limitations
+
+- **`Asia/Colombo` Calendar Boundaries**: All due deltas, planner dates, weekly calendars, and timestamps use explicit `Asia/Colombo` (UTC+05:30) calendar day math regardless of browser timezone.
+- **App-Open Due & Overdue Reminders (In-App Only)**: Due-today, due-tomorrow (`due_soon`), and `overdue` notifications are evaluated automatically on app open / task sync for the signed-in user's assigned non-archived open tasks, using deterministic document IDs (`rem-{kind}-{taskId}-{colomboDate}-{hash}`) inside a transaction to prevent duplicates. No external email, SMS, or background push notifications are sent.
+- **Teammate Roster Privacy**: Full membership audit records (`/workspaces/surasa-primary/members`) remain owner-only for `list`. A minimal `roster` directory (`email`, `displayName`, `role`, `status`) is synced by owners so editors/viewers can select assignees without reading member audit metadata.
+- **Starter Tier Architecture**: Firestore reads/writes and Phase 02 operations run via the authenticated Firebase Web SDK gated by deployed `firestore.rules`; server-side routes (`/api/workspace/session`, `/api/ai/generate`) verify Google ID tokens via `firebase-admin/auth` and check membership via Firestore REST API using the caller's token.
 
 ## Setup & Configuration
 
@@ -34,7 +48,7 @@ Internal creative production workspace for **Surasa Lanka (Pvt) Ltd**, backed by
 4. **Initial Owner Onboarding**:
    - When the initial owner signs in with Google matching `WORKSPACE_OWNER_EMAIL`, `/api/workspace/session` attempts a one-time atomic bootstrap of `workspaces/surasa-primary` and `workspaces/surasa-primary/members/{ownerEmail}` via `firebase-admin/firestore`.
    - **On Google-hosted Starter Tier projects** (where AI Studio's server runtime does not hold Firestore IAM permissions), the sign-in screen displays the exact one-time Firebase Console setup step: create the root document `workspaces/surasa-primary` (`ownerCount: 1`) and `workspaces/surasa-primary/members/{ownerEmail}` (`role: "owner"`, `status: "active"`) in Firestore.
-   - Once the initial owner is active, use **Settings > Team Membership & Roles** inside the app to add or revoke `owner`, `editor`, and `viewer` accounts by exact verified Google email.
+   - Once the initial owner is active, use **Settings > Team Membership & Roles** inside the app to add or revoke `owner`, `editor`, and `viewer` accounts by exact verified Google email (which also syncs the `roster` directory).
 
 5. **Start the Development Server** (port `3000`, host `0.0.0.0`):
    ```bash
@@ -61,7 +75,7 @@ Internal creative production workspace for **Surasa Lanka (Pvt) Ltd**, backed by
   npm run lint
   npm run build
   ```
-- **Run Security & Validation Tests**:
+- **Run Security, Rules & Phase 02 Engine Tests**:
   ```bash
   npm test
   ```

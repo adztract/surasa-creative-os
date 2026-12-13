@@ -20,6 +20,7 @@ import {
   revokeWorkspaceMember,
   seedIsolatedDemoWorkspace,
   subscribeToWorkspaceMembers,
+  syncPrimaryRosterFromMembers,
   upsertWorkspaceMember,
 } from "../services/workspaceDb";
 import {
@@ -27,6 +28,7 @@ import {
   type AuthenticatedSession,
   type MemberRole,
   type Project,
+  type RosterEntry,
   type WorkspaceId,
   type WorkspaceMember,
 } from "../types";
@@ -34,6 +36,7 @@ import {
 interface SettingsViewProps {
   projects: Project[];
   primaryProjects: Project[];
+  roster: RosterEntry[];
   session: AuthenticatedSession;
   workspaceId: WorkspaceId;
   onSwitchWorkspace: (workspaceId: WorkspaceId) => void;
@@ -42,6 +45,7 @@ interface SettingsViewProps {
 export function SettingsView({
   projects,
   primaryProjects,
+  roster,
   session,
   workspaceId,
   onSwitchWorkspace,
@@ -110,6 +114,11 @@ export function SettingsView({
     );
     return unsub;
   }, [isOwner]);
+
+  useEffect(() => {
+    if (!isOwner || members.length === 0) return;
+    syncPrimaryRosterFromMembers(members, roster);
+  }, [isOwner, members, roster]);
 
   const activeOwnerCount = members.filter(
     (m) => m.role === "owner" && m.status === "active"

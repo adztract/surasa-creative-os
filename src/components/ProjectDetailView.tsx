@@ -1,18 +1,24 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
   AlertTriangle,
+  Archive,
+  ArchiveRestore,
   ArrowLeft,
   Check,
+  CheckSquare,
   Download,
   ExternalLink,
   Pencil,
   Plus,
+  Square,
   Trash2,
 } from "lucide-react";
 import { StaleEditError } from "../firebase";
+import type { TaskFormInput } from "../services/operationsDb";
 import { subscribeToProjectSubcollections } from "../services/workspaceDb";
 import {
   PROJECT_STAGES,
+  TASK_STATUSES,
   type AssetLink,
   type AuthenticatedSession,
   type ChecklistItem,
@@ -20,14 +26,23 @@ import {
   type ProjectStage,
   type ReviewActionType,
   type ReviewEntry,
+  type RosterEntry,
+  type TaskStatus,
   type WorkspaceId,
+  type WorkspaceTask,
 } from "../types";
+import { getColomboTodayDateStr } from "../utils/colomboTime";
 import { downloadMarkdownFile, projectToMarkdown } from "../utils/markdown";
+import { rankWorkspaceTasks } from "../utils/priorityEngine";
 import { normalizeSafeHttpUrl } from "../utils/url";
-import { PriorityLabel, StageLabel, formatTimestamp } from "./StageText";
+import { PriorityLabel, StageLabel, TaskStatusLabel, formatTimestamp } from "./StageText";
+import { TaskFormModal } from "./TaskFormModal";
 
 interface ProjectDetailViewProps {
   project: Project;
+  allProjects: Project[];
+  projectTasks: WorkspaceTask[];
+  roster: RosterEntry[];
   workspaceId: WorkspaceId;
   session: AuthenticatedSession;
   canEdit: boolean;
@@ -50,10 +65,17 @@ interface ProjectDetailViewProps {
     expectedVersion: number,
     input: { action: ReviewActionType; note: string }
   ) => Promise<void>;
+  onCreateTask: (input: TaskFormInput) => Promise<void>;
+  onUpdateTask: (taskId: string, expectedVersion: number, input: TaskFormInput) => Promise<void>;
+  onToggleTaskComplete: (task: WorkspaceTask) => Promise<void>;
+  onArchiveTask: (task: WorkspaceTask, archived: boolean) => Promise<void>;
 }
 
 export function ProjectDetailView({
   project,
+  allProjects,
+  projectTasks,
+  roster,
   workspaceId,
   session,
   canEdit,
@@ -69,6 +91,10 @@ export function ProjectDetailView({
   onAddAssetLink,
   onRemoveAssetLink,
   onRecordReview,
+  onCreateTask,
+  onUpdateTask,
+  onToggleTaskComplete,
+  onArchiveTask,
 }: ProjectDetailViewProps) {
   const [checklist, setChecklist] = useState<ChecklistItem[]>(project.checklist);
   const [assetLinks, setAssetLinks] = useState<AssetLink[]>(project.assetLinks);
@@ -86,6 +112,10 @@ export function ProjectDetailView({
   const [staleConflictMsg, setStaleConflictMsg] = useState("");
   const [opErrorMsg, setOpErrorMsg] = useState("");
 
+  const [taskModalOpen, setTaskModalOpen] = useState(false);
+  const [editingTask, setEditingTask] = useState<WorkspaceTask | null>(null);
+  const [showArchivedTasks, setShowArchivedTasks] = useState(false);
+
   const [exportFeedback, setExportFeedback] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -101,6 +131,12 @@ export function ProjectDetailView({
     });
     return unsubscribe;
   }, [workspaceId, project.id]);
+
+  const todayColombo = getColomboTodayDateStr();
+  const visibleProjectTasks = rankWorkspaceTasks(
+    projectTasks.filter((t) => (showArchivedTasks ? true : !t.archived)),
+    todayColombo
+  );
 
   const completedCount = checklist.filter((item) => item.completed).length;
 
@@ -527,6 +563,176 @@ export function ProjectDetailView({
             )}
           </section>
 
+          {/* Per-Project Operational Tasks */}
+          <section
+            aria-labelledby="project-tasks-heading"
+            className="rounded-lg border border-[#E5E1D8] bg-white p-5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 id="project-tasks-heading" className="text-sm font-semibold text-slate-900">
+                  Project Tasks ({visibleProjectTasks.length})
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Assigned deliverables ranked by Smart Priority
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showArchivedTasks}
+                    onChange={(e) => setShowArchivedTasks(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600"
+                  />
+                  <span>Archived</span>
+                </label>
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingTask(null);
+                      setTaskModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 whitespace-nowrap"
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Add Task</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {visibleProjectTasks.length === 0 ? (
+              <p className="mt-4 text-xs text-slate-500">
+                No tasks linked to this project yet.
+              </p>
+            ) : (
+              <ul className="mt-4 divide-y divide-[#EFECE4]">
+                {visibleProjectTasks.map(({ task, rankReason }) => {
+                  const isDone = task.status === "Done";
+                  return (
+                    <li key={task.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-start sm:justify-between">
+                      <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                        <button
+                          type="button"
+                          disabled={!canEdit || actionBusy}
+                          onClick={async () => {
+                            try {
+                              await onToggleTaskComplete(task);
+                            } catch (err) {
+                              handleActionError(err, "Unable to update task.");
+                            }
+                          }}
+                          aria-label={isDone ? `Reopen ${task.title}` : `Complete ${task.title}`}
+                          className="mt-0.5 shrink-0 text-slate-500 hover:text-indigo-700 disabled:opacity-60"
+                        >
+                          {isDone ? (
+                            <CheckSquare className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+                          ) : (
+                            <Square className="h-4 w-4" aria-hidden="true" />
+                          )}
+                        </button>
+                        <div className="min-w-0 flex-1">
+                          <p
+                            className={`text-sm font-medium ${
+                              isDone ? "text-slate-400 line-through" : "text-slate-900"
+                            }`}
+                          >
+                            {task.title}
+                            {task.archived ? " [Archived]" : ""}
+                          </p>
+                          <p className="mt-0.5 text-xs text-slate-500">{rankReason}</p>
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
+                            <PriorityLabel priority={task.priority} />
+                            <span className="text-slate-300">·</span>
+                            <TaskStatusLabel status={task.status} />
+                            <span className="text-slate-300">·</span>
+                            <span>{task.assigneeName || "Unassigned"}</span>
+                            {task.dueDate && (
+                              <>
+                                <span className="text-slate-300">·</span>
+                                <span className="font-mono">Due {task.dueDate}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {canEdit && (
+                        <div className="flex items-center gap-1.5 shrink-0 pl-6 sm:pl-0">
+                          <select
+                            aria-label={`Status for ${task.title}`}
+                            value={task.status}
+                            disabled={actionBusy}
+                            onChange={async (e) => {
+                              try {
+                                await onUpdateTask(task.id, task.version, {
+                                  title: task.title,
+                                  description: task.description,
+                                  projectId: task.projectId,
+                                  projectName: task.projectName,
+                                  assigneeEmail: task.assigneeEmail,
+                                  assigneeName: task.assigneeName,
+                                  dueDate: task.dueDate,
+                                  scheduledDate: task.scheduledDate,
+                                  priority: task.priority,
+                                  status: e.target.value as TaskStatus,
+                                  archived: task.archived,
+                                });
+                              } catch (err) {
+                                handleActionError(err, "Unable to update task status.");
+                              }
+                            }}
+                            className="rounded border border-[#D6D2C9] bg-white px-2 py-1 text-xs text-slate-800"
+                          >
+                            {TASK_STATUSES.map((s) => (
+                              <option key={s} value={s}>
+                                {s}
+                              </option>
+                            ))}
+                          </select>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingTask(task);
+                              setTaskModalOpen(true);
+                            }}
+                            aria-label={`Edit task ${task.title}`}
+                            className="rounded border border-[#D6D2C9] bg-white p-1 text-slate-500 hover:text-indigo-700"
+                          >
+                            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={actionBusy}
+                            onClick={async () => {
+                              try {
+                                await onArchiveTask(task, !task.archived);
+                              } catch (err) {
+                                handleActionError(err, "Unable to archive task.");
+                              }
+                            }}
+                            aria-label={task.archived ? `Restore ${task.title}` : `Archive ${task.title}`}
+                            className="rounded border border-[#D6D2C9] bg-white p-1 text-slate-500 hover:text-slate-900"
+                          >
+                            {task.archived ? (
+                              <ArchiveRestore className="h-3.5 w-3.5" aria-hidden="true" />
+                            ) : (
+                              <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                            )}
+                          </button>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
           {/* Asset Reference Links */}
           <section
             aria-labelledby="assets-heading"
@@ -776,6 +982,32 @@ export function ProjectDetailView({
           </section>
         </div>
       </div>
+
+      <TaskFormModal
+        open={taskModalOpen}
+        initialTask={editingTask}
+        defaultProjectId={project.id}
+        projects={allProjects}
+        roster={roster}
+        onClose={() => {
+          setTaskModalOpen(false);
+          setEditingTask(null);
+        }}
+        onSubmit={async (values) => {
+          setStaleConflictMsg("");
+          setOpErrorMsg("");
+          if (editingTask) {
+            try {
+              await onUpdateTask(editingTask.id, editingTask.version, values);
+            } catch (err) {
+              handleActionError(err, "Unable to update task.");
+              throw err;
+            }
+          } else {
+            await onCreateTask(values);
+          }
+        }}
+      />
     </div>
   );
 }

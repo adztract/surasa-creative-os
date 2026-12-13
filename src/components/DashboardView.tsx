@@ -1,5 +1,6 @@
 import { ArrowRight, Plus } from "lucide-react";
 import { PROJECT_STAGES, type Project, type ProjectStage, type WorkspaceId } from "../types";
+import { diffCalendarDays, getColomboTodayDateStr } from "../utils/colomboTime";
 import { StageLabel, PriorityLabel } from "./StageText";
 
 interface DashboardViewProps {
@@ -14,12 +15,7 @@ interface DashboardViewProps {
 
 function getDaysUntil(dueDateStr: string): number | null {
   if (!dueDateStr) return null;
-  const today = new Date();
-  const todayMidnight = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  const [y, m, d] = dueDateStr.split("-").map(Number);
-  if (!y || !m || !d) return null;
-  const target = new Date(y, m - 1, d);
-  return Math.round((target.getTime() - todayMidnight.getTime()) / (1000 * 60 * 60 * 24));
+  return diffCalendarDays(dueDateStr, getColomboTodayDateStr());
 }
 
 function formatDueDelta(days: number | null): { text: string; urgent: boolean } {

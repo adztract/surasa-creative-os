@@ -8,7 +8,7 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
-    // Phase 3: Hardened Global Helpers
+    // Hardened Global Helpers
     // -------------------------------------------------------------------------
     function incoming() {
       return request.resource.data;
@@ -41,11 +41,27 @@ service cloud.firestore {
         && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidIdOrEmpty(id) {
+      return id is string && (id == '' || isValidId(id));
+    }
+
     function isValidEmail(email) {
       return email is string
         && email.size() >= 5
         && email.size() <= 254
         && email.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function isValidEmailOrEmpty(email) {
+      return email is string && (email == '' || isValidEmail(email));
+    }
+
+    function isValidDateStr(d) {
+      return d is string && d.size() == 10 && d.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidDateOrEmpty(d) {
+      return d is string && (d == '' || isValidDateStr(d));
     }
 
     function isValidWorkspaceId(workspaceId) {
@@ -115,6 +131,17 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidRosterEntry(data, rosterId) {
+      return data.keys().hasAll(['email', 'displayName', 'role', 'status', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'displayName', 'role', 'status', 'updatedAt'])
+        && isValidEmail(data.email)
+        && data.email == rosterId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['owner', 'editor', 'viewer']
+        && data.status in ['active', 'revoked']
+        && data.updatedAt is timestamp;
+    }
+
     function isValidProject(data) {
       return data.keys().hasAll([
           'name', 'campaignBrand', 'deliverableType', 'brief', 'dueDate',
@@ -132,7 +159,7 @@ service cloud.firestore {
         && data.campaignBrand is string && data.campaignBrand.size() >= 1 && data.campaignBrand.size() <= 160
         && data.deliverableType in ['Packaging', 'Social', 'Video', 'Print']
         && data.brief is string && data.brief.size() <= 20000
-        && data.dueDate is string && data.dueDate.size() == 10 && data.dueDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && isValidDateStr(data.dueDate)
         && data.priority in ['High', 'Medium', 'Low']
         && data.stage in ['Brief', 'In Design', 'In Review', 'Changes Requested', 'Approved', 'Delivered']
         && data.isSample is bool
@@ -189,6 +216,127 @@ service cloud.firestore {
         && isValidEmail(data.authorEmail)
         && data.note is string && data.note.size() <= 4000
         && data.createdAt is timestamp;
+    }
+
+    function isValidTask(data) {
+      return data.keys().hasAll([
+          'title', 'description', 'projectId', 'projectName',
+          'assigneeEmail', 'assigneeName', 'dueDate', 'scheduledDate',
+          'priority', 'status', 'archived', 'version',
+          'createdByUid', 'createdByName', 'updatedByUid', 'updatedByName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'description', 'projectId', 'projectName',
+          'assigneeEmail', 'assigneeName', 'dueDate', 'scheduledDate',
+          'priority', 'status', 'archived', 'version',
+          'createdByUid', 'createdByName', 'updatedByUid', 'updatedByName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.description is string && data.description.size() <= 4000
+        && isValidIdOrEmpty(data.projectId)
+        && data.projectName is string && data.projectName.size() <= 160
+        && isValidEmailOrEmpty(data.assigneeEmail)
+        && data.assigneeName is string && data.assigneeName.size() <= 120
+        && isValidDateOrEmpty(data.dueDate)
+        && isValidDateOrEmpty(data.scheduledDate)
+        && data.priority in ['High', 'Medium', 'Low']
+        && data.status in ['Todo', 'In Progress', 'Blocked', 'Done']
+        && data.archived is bool
+        && data.version is int && data.version >= 1
+        && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128
+        && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInboxRequest(data) {
+      return data.keys().hasAll([
+          'title', 'requesterName', 'campaignBrand', 'deliverableType',
+          'summary', 'requestedDueDate', 'priority', 'triageStatus',
+          'triageNote', 'convertedProjectId', 'version',
+          'createdByUid', 'createdByName', 'updatedByUid', 'updatedByName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'requesterName', 'campaignBrand', 'deliverableType',
+          'summary', 'requestedDueDate', 'priority', 'triageStatus',
+          'triageNote', 'convertedProjectId', 'version',
+          'createdByUid', 'createdByName', 'updatedByUid', 'updatedByName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 120
+        && data.campaignBrand is string && data.campaignBrand.size() >= 1 && data.campaignBrand.size() <= 160
+        && data.deliverableType in ['Packaging', 'Social', 'Video', 'Print']
+        && data.summary is string && data.summary.size() <= 10000
+        && isValidDateStr(data.requestedDueDate)
+        && data.priority in ['High', 'Medium', 'Low']
+        && data.triageStatus in ['New', 'Triaged', 'Needs Info', 'Converted', 'Declined']
+        && data.triageNote is string && data.triageNote.size() <= 2000
+        && isValidIdOrEmpty(data.convertedProjectId)
+        && data.version is int && data.version >= 1
+        && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128
+        && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidActivityEvent(data) {
+      return data.keys().hasAll([
+          'eventType', 'entityType', 'entityId', 'entityTitle', 'projectId',
+          'summary', 'actorUid', 'actorName', 'actorEmail', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'eventType', 'entityType', 'entityId', 'entityTitle', 'projectId',
+          'summary', 'actorUid', 'actorName', 'actorEmail', 'createdAt'
+        ])
+        && data.eventType in [
+          'task_created', 'task_updated', 'task_completed', 'task_reopened',
+          'task_archived', 'task_rescheduled',
+          'inbox_created', 'inbox_triaged', 'inbox_converted',
+          'project_created', 'project_updated', 'project_stage_changed', 'review_recorded'
+        ]
+        && data.entityType in ['task', 'project', 'inbox']
+        && isValidId(data.entityId)
+        && data.entityTitle is string && data.entityTitle.size() >= 1 && data.entityTitle.size() <= 160
+        && isValidIdOrEmpty(data.projectId)
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 500
+        && data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
+        && isValidEmail(data.actorEmail)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll([
+          'recipientEmail', 'type', 'dedupeKey', 'title', 'message',
+          'targetType', 'targetId', 'projectId', 'read',
+          'actorUid', 'actorName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'recipientEmail', 'type', 'dedupeKey', 'title', 'message',
+          'targetType', 'targetId', 'projectId', 'read',
+          'actorUid', 'actorName', 'createdAt', 'updatedAt'
+        ])
+        && isValidEmail(data.recipientEmail)
+        && data.type in ['assignment', 'reassignment', 'due_soon', 'overdue']
+        && isValidId(data.dedupeKey)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 400
+        && data.targetType in ['task', 'project']
+        && isValidId(data.targetId)
+        && isValidIdOrEmpty(data.projectId)
+        && data.read is bool
+        && data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     // -------------------------------------------------------------------------
@@ -317,6 +465,39 @@ service cloud.firestore {
               && getAfter(/databases/$(database)/documents/workspaces/surasa-primary).data.ownerCount >= 1
             )
           );
+      }
+
+      // Workspace-readable teammate directory synced by owners (without member audit fields)
+      match /roster/{rosterId} {
+        allow get: if isVerifiedUser()
+          && workspaceId == 'surasa-primary'
+          && isValidEmail(rosterId)
+          && isActiveMember();
+
+        allow list: if isVerifiedUser()
+          && workspaceId == 'surasa-primary'
+          && isActiveMember();
+
+        allow create: if isVerifiedUser()
+          && workspaceId == 'surasa-primary'
+          && isValidEmail(rosterId)
+          && isValidRosterEntry(incoming(), rosterId)
+          && incoming().updatedAt == request.time
+          && isWorkspaceOwner();
+
+        allow update: if isVerifiedUser()
+          && workspaceId == 'surasa-primary'
+          && isValidEmail(rosterId)
+          && isValidRosterEntry(incoming(), rosterId)
+          && incoming().email == existing().email
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'updatedAt'])
+          && isWorkspaceOwner();
+
+        allow delete: if isVerifiedUser()
+          && workspaceId == 'surasa-primary'
+          && isValidEmail(rosterId)
+          && isWorkspaceOwner();
       }
 
       // Shared Projects
@@ -541,6 +722,218 @@ service cloud.firestore {
 
           allow update, delete: if false;
         }
+      }
+
+      // Operational Tasks
+      match /tasks/{taskId} {
+        allow get: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(taskId)
+          && isActiveMember();
+
+        allow list: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isActiveMember();
+
+        allow create: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(taskId)
+          && isValidTask(incoming())
+          && incoming().version == 1
+          && incoming().createdByUid == request.auth.uid
+          && incoming().updatedByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            incoming().projectId == ''
+            || existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(incoming().projectId))
+          )
+          && (
+            (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+            || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+          );
+
+        allow update: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(taskId)
+          && isValidTask(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdByName == existing().createdByName
+          && incoming().version == existing().version + 1
+          && incoming().updatedByUid == request.auth.uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'projectId', 'projectName',
+            'assigneeEmail', 'assigneeName', 'dueDate', 'scheduledDate',
+            'priority', 'status', 'archived', 'version',
+            'updatedByUid', 'updatedByName', 'updatedAt'
+          ])
+          && (
+            incoming().projectId == ''
+            || incoming().projectId == existing().projectId
+            || existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(incoming().projectId))
+          )
+          && (
+            (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+            || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(taskId)
+          && (
+            (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+            || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+          );
+      }
+
+      // Internal Work Inbox Requests (atomic & idempotent request-to-project conversion)
+      match /inboxRequests/{requestId} {
+        allow get: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(requestId)
+          && isActiveMember();
+
+        allow list: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isActiveMember();
+
+        allow create: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(requestId)
+          && isValidInboxRequest(incoming())
+          && incoming().triageStatus in ['New', 'Triaged', 'Needs Info']
+          && incoming().convertedProjectId == ''
+          && incoming().version == 1
+          && incoming().createdByUid == request.auth.uid
+          && incoming().updatedByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+            || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+          );
+
+        allow update: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(requestId)
+          && isValidInboxRequest(incoming())
+          && existing().triageStatus != 'Converted'
+          && existing().convertedProjectId == ''
+          && incoming().createdAt == existing().createdAt
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdByName == existing().createdByName
+          && incoming().version == existing().version + 1
+          && incoming().updatedByUid == request.auth.uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'requesterName', 'campaignBrand', 'deliverableType',
+            'summary', 'requestedDueDate', 'priority', 'triageStatus',
+            'triageNote', 'convertedProjectId', 'version',
+            'updatedByUid', 'updatedByName', 'updatedAt'
+          ])
+          && (
+            (incoming().triageStatus != 'Converted' && incoming().convertedProjectId == '')
+            || (
+              incoming().triageStatus == 'Converted'
+              && isValidId(incoming().convertedProjectId)
+              && incoming().convertedProjectId == 'from-req-' + requestId
+              && existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(incoming().convertedProjectId))
+            )
+          )
+          && (
+            (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+            || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(requestId)
+          && existing().triageStatus != 'Converted'
+          && (
+            (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+            || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+          );
+      }
+
+      // Immutable Workspace-Wide Activity History
+      match /activityEvents/{eventId} {
+        allow get: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(eventId)
+          && isActiveMember();
+
+        allow list: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isActiveMember();
+
+        allow create: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(eventId)
+          && isValidActivityEvent(incoming())
+          && incoming().actorUid == request.auth.uid
+          && incoming().actorEmail == authEmail()
+          && incoming().createdAt == request.time
+          && (
+            (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+            || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+          );
+
+        allow update, delete: if false;
+      }
+
+      // Recipient-Private In-App Notifications
+      match /notifications/{notificationId} {
+        allow get: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(notificationId)
+          && resource != null
+          && existing().recipientEmail == authEmail()
+          && isActiveMember();
+
+        allow list: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && existing().recipientEmail == authEmail()
+          && isActiveMember();
+
+        allow create: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(notificationId)
+          && isValidNotification(incoming())
+          && incoming().dedupeKey == notificationId
+          && incoming().read == false
+          && incoming().actorUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            (
+              incoming().type in ['assignment', 'reassignment']
+              && exists(/databases/$(database)/documents/workspaces/surasa-primary/members/$(incoming().recipientEmail))
+              && get(/databases/$(database)/documents/workspaces/surasa-primary/members/$(incoming().recipientEmail)).data.status == 'active'
+              && (
+                (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+                || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+              )
+            )
+            || (
+              incoming().type in ['due_soon', 'overdue']
+              && incoming().recipientEmail == authEmail()
+              && isActiveMember()
+            )
+          );
+
+        allow update: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(notificationId)
+          && resource != null
+          && existing().recipientEmail == authEmail()
+          && isValidNotification(incoming())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt'])
+          && incoming().updatedAt == request.time
+          && isActiveMember();
+
+        allow delete: if false;
       }
     }
   }

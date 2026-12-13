@@ -1,6 +1,10 @@
 import {
   LayoutDashboard,
+  CheckSquare,
+  CalendarDays,
+  Inbox,
   FolderKanban,
+  Bell,
   Sparkles,
   Settings,
   X,
@@ -12,6 +16,9 @@ interface SidebarProps {
   activeView: WorkspaceView;
   onNavigate: (view: WorkspaceView) => void;
   projectCount: number;
+  openTaskCount: number;
+  inboxPendingCount: number;
+  unreadNotificationCount: number;
   mobileOpen: boolean;
   onCloseMobile: () => void;
   session: AuthenticatedSession;
@@ -22,7 +29,11 @@ interface SidebarProps {
 
 const NAV_ITEMS: { id: WorkspaceView; label: string; icon: typeof LayoutDashboard }[] = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { id: "tasks", label: "Tasks", icon: CheckSquare },
+  { id: "planner", label: "Planner", icon: CalendarDays },
+  { id: "inbox", label: "Work Inbox", icon: Inbox },
   { id: "projects", label: "Projects", icon: FolderKanban },
+  { id: "activity", label: "Activity & Alerts", icon: Bell },
   { id: "ai_studio", label: "AI Studio", icon: Sparkles },
   { id: "settings", label: "Settings", icon: Settings },
 ];
@@ -31,6 +42,9 @@ export function Sidebar({
   activeView,
   onNavigate,
   projectCount,
+  openTaskCount,
+  inboxPendingCount,
+  unreadNotificationCount,
   mobileOpen,
   onCloseMobile,
   session,
@@ -84,10 +98,21 @@ export function Sidebar({
         </select>
       </div>
 
-      <nav aria-label="Primary Workspace Navigation" className="flex-1 px-3 py-5 space-y-1">
+      <nav aria-label="Primary Workspace Navigation" className="flex-1 overflow-y-auto px-3 py-5 space-y-1">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const isActive = effectiveActive === item.id;
+
+          let countBadge: number | null = null;
+          let highlightBadge = false;
+          if (item.id === "projects") countBadge = projectCount;
+          if (item.id === "tasks") countBadge = openTaskCount;
+          if (item.id === "inbox" && inboxPendingCount > 0) countBadge = inboxPendingCount;
+          if (item.id === "activity" && unreadNotificationCount > 0) {
+            countBadge = unreadNotificationCount;
+            highlightBadge = true;
+          }
+
           return (
             <button
               key={item.id}
@@ -107,13 +132,20 @@ export function Sidebar({
                 <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>{item.label}</span>
               </span>
-              {item.id === "projects" && (
+              {countBadge !== null && (
                 <span
-                  className={`text-xs font-mono tabular-nums ${
-                    isActive ? "text-indigo-100" : "text-slate-400"
-                  }`}
+                  aria-label={
+                    item.id === "activity" ? `${countBadge} unread notifications` : undefined
+                  }
+                  className={
+                    highlightBadge
+                      ? "rounded bg-amber-400 px-1.5 py-0.5 text-[11px] font-mono font-semibold tabular-nums text-slate-950"
+                      : `text-xs font-mono tabular-nums ${
+                          isActive ? "text-indigo-100" : "text-slate-400"
+                        }`
+                  }
                 >
-                  {projectCount}
+                  {countBadge}
                 </span>
               )}
             </button>
