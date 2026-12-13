@@ -3,6 +3,8 @@ import { GoogleAuthProvider, getAuth } from "firebase/auth";
 import { doc, getDocFromServer, getFirestore } from "firebase/firestore";
 import firebaseConfig from "../firebase-applet-config.json";
 
+import { sanitizeFirestoreErrorMessage } from "./utils/errorSanitizer";
+
 const isPlaceholderConfig =
   !firebaseConfig?.projectId ||
   firebaseConfig.projectId === "remixed-project-id" ||
@@ -28,23 +30,6 @@ export enum OperationType {
   WRITE = "write",
 }
 
-export interface FirestoreErrorInfo {
-  error: string;
-  operationType: OperationType;
-  path: string | null;
-  authInfo: {
-    userId?: string | null;
-    email?: string | null;
-    emailVerified?: boolean | null;
-    isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo?: {
-      providerId?: string | null;
-      email?: string | null;
-    }[];
-  };
-}
-
 export class StaleEditError extends Error {
   readonly latestVersion: number;
   readonly updatedByName: string;
@@ -59,34 +44,28 @@ export class StaleEditError extends Error {
   }
 }
 
+export function toSafeFirestoreError(
+  error: unknown,
+  operationType: OperationType
+): Error {
+  if (error instanceof StaleEditError) {
+    return error;
+  }
+  return new Error(sanitizeFirestoreErrorMessage(error, operationType));
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
-  path: string | null
+  _path: string | null
 ): never {
   if (error instanceof StaleEditError) {
     throw error;
   }
 
-  const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
-    },
-    operationType,
-    path,
-  };
-  console.error("Firestore Error: ", JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  const safeError = toSafeFirestoreError(error, operationType);
+  console.error("Firestore operation failed:", operationType, safeError.message);
+  throw safeError;
 }
 
 export async function testFirestoreConnection(): Promise<{

@@ -283,7 +283,7 @@ export function ActivityNotificationsView({
                           View Task
                         </button>
                       )}
-                      {ev.entityType === "project" && (
+                      {ev.entityType === "project" && ev.eventType !== "project_deleted" && (
                         <button
                           type="button"
                           onClick={() => onOpenProject(ev.entityId)}

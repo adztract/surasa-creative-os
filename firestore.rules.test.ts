@@ -34,7 +34,8 @@ test("Dirty Dozen #6, #7, #8, #9: strict schema blueprints, optimistic version l
 });
 
 test("Dirty Dozen #10, #11, #12: safe http(s) URLs, immutable reviews, atomic review+stage transitions", () => {
-  assert.match(rules, /data\.url\.matches\('\^https\?:\/\/\.\+'\)/);
+  assert.match(rules, /isValidHttpUrl\(data\.url\)/);
+  assert.match(rules, /url\.matches\('\^https\?:\/\/\.\+'\)/);
   assert.match(rules, /allow\s+update,\s*delete:\s*if\s+false;/);
   assert.match(rules, /incoming\(\)\.action\s*==\s*'Approve'\s*&&\s*getAfter\(.*\)\.data\.stage\s*==\s*'Approved'/s);
   assert.match(rules, /incoming\(\)\.action\s*==\s*'Request Changes'\s*&&\s*getAfter\(.*\)\.data\.stage\s*==\s*'Changes Requested'/s);
@@ -61,3 +62,40 @@ test("Phase 02 #15 & #16: activityEvents are immutable and notifications enforce
   assert.match(rules, /incoming\(\)\.diff\(existing\(\)\)\.affectedKeys\(\)\.hasOnly\(\['read',\s*'updatedAt'\]\)/);
   assert.match(rules, /match\s+\/roster\/\{rosterId\}/);
 });
+
+test("Phase 03 #17: creativeDeliverables enforce discipline enum, RBAC, version lock, and linked project existence", () => {
+  assert.match(rules, /match\s+\/creativeDeliverables\/\{deliverableId\}/);
+  assert.match(rules, /isValidCreativeDeliverable\(incoming\(\)\)/);
+  assert.match(rules, /data\.category\s+in\s+\['Graphic Design',\s*'Advertising & Promotions',\s*'Social & Paid Media',\s*'Video',\s*'Events'\]/);
+  assert.match(rules, /existsAfter\(\/databases\/\$\(database\)\/documents\/workspaces\/\$\(workspaceId\)\/projects\/\$\(incoming\(\)\.projectId\)\)/);
+});
+
+test("Phase 04 #18: productionSpecs, immutable deliverableVersions/versionReviews, and bounded non-script proofFiles", () => {
+  assert.match(rules, /match\s+\/productionSpecs\/\{specId\}/);
+  assert.match(rules, /isValidProductionSpec\(incoming\(\)\)/);
+  assert.match(rules, /match\s+\/deliverableVersions\/\{versionId\}/);
+  assert.match(rules, /isValidDeliverableVersion\(incoming\(\)\)/);
+  assert.match(rules, /match\s+\/versionReviews\/\{reviewId\}/);
+  assert.match(rules, /isValidVersionReview\(incoming\(\)\)/);
+  assert.match(rules, /existsAfter\(\/databases\/\$\(database\)\/documents\/workspaces\/\$\(workspaceId\)\/deliverableVersions\/\$\(incoming\(\)\.versionId\)\)/);
+  assert.match(rules, /match\s+\/proofFiles\/\{proofId\}/);
+  assert.match(rules, /isValidProofFile\(incoming\(\)\)/);
+  assert.match(rules, /data\.sizeBytes\s+is\s+int\s+&&\s+data\.sizeBytes\s*>=\s*1\s+&&\s+data\.sizeBytes\s*<=\s*307200/);
+  assert.match(rules, /data\.contentBase64\.size\(\)\s*<=\s*420000/);
+  assert.match(rules, /isValidProofMimeType\(data\.mimeType\)/);
+  assert.match(rules, /mime\s+in\s+\['image\/png',\s*'image\/jpeg',\s*'image\/webp',\s*'application\/pdf'\]/);
+});
+
+test("Phase 04 #19: assetLinks supports dual schema (legacy HTTPS 6-key and typed proof 8-key) and owner deletion cascade", () => {
+  // Dual schema
+  assert.match(rules, /data\.keys\(\)\.hasAll\(\['label',\s*'url',\s*'version',\s*'createdByUid',\s*'createdByName',\s*'createdAt'\]\)/);
+  assert.match(rules, /data\.keys\(\)\.hasAll\(\['label',\s*'url',\s*'version',\s*'proofFileId',\s*'mimeType',\s*'createdByUid',\s*'createdByName',\s*'createdAt'\]\)/);
+  assert.match(rules, /data\.url\s*==\s*'https:\/\/surasa\.local\/proof'/);
+  assert.match(rules, /existsAfter\(\/databases\/\$\(database\)\/documents\/workspaces\/\$\(workspaceId\)\/proofFiles\/\$\(data\.proofFileId\)\)/);
+  assert.match(rules, /getAfter\(\/databases\/\$\(database\)\/documents\/workspaces\/\$\(workspaceId\)\/proofFiles\/\$\(data\.proofFileId\)\)\.data\.projectId\s*==\s*projectId/);
+  assert.match(rules, /getAfter\(\/databases\/\$\(database\)\/documents\/workspaces\/\$\(workspaceId\)\/proofFiles\/\$\(data\.proofFileId\)\)\.data\.mimeType\s+in\s+\['image\/png',\s*'image\/jpeg',\s*'image\/webp'\]/);
+
+  // Owner cascade project deletion rules intact
+  assert.match(rules, /allow\s+delete:\s*if\s+isVerifiedUser\(\)\s*&&\s*isValidWorkspaceId\(workspaceId\)\s*&&\s*isValidId\(projectId\)\s*&&\s*isWorkspaceOwner\(\);/);
+});
+

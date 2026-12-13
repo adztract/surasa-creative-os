@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Bell, Loader2, Menu, RefreshCw } from "lucide-react";
+import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from "firebase/auth";
 import { AIStudioView } from "./components/AIStudioView";
 import { ActivityNotificationsView } from "./components/ActivityNotificationsView";
 import { AuthGateView, type AuthGateStatus } from "./components/AuthGateView";
+import { CreativeWorkView } from "./components/CreativeWorkView";
 import { DashboardView } from "./components/DashboardView";
 import { InboxView } from "./components/InboxView";
 import { PlannerView } from "./components/PlannerView";
+import { ProductionApprovalView } from "./components/ProductionApprovalView";
 import { ProjectDetailView } from "./components/ProjectDetailView";
 import { ProjectFormModal, type ProjectFormValues } from "./components/ProjectFormModal";
 import { ProjectsView } from "./components/ProjectsView";
 import { SettingsView } from "./components/SettingsView";
-import { Sidebar } from "./components/Sidebar";
+import { Sidebar, WorkspaceHeader } from "./components/Sidebar";
 import { TasksView } from "./components/TasksView";
 import {
   StaleEditError,
@@ -41,6 +43,23 @@ import {
   type TaskFormInput,
 } from "./services/operationsDb";
 import {
+  createCreativeDeliverable,
+  deleteCreativeDeliverable,
+  recordVersionReview,
+  saveProductionSpec,
+  submitDeliverableVersion,
+  subscribeToCreativeDeliverables,
+  subscribeToDeliverableVersions,
+  subscribeToProductionSpecs,
+  subscribeToVersionReviews,
+  updateCreativeDeliverable,
+  updateCreativeDeliverableBrief,
+  type CreativeDeliverableInput,
+  type DeliverableVersionInput,
+  type ProductionSpecInput,
+  type PreparedProofPayload,
+} from "./services/creativeProductionDb";
+import {
   actorFromSession,
   addSharedAssetLink,
   addSharedChecklistItem,
@@ -51,6 +70,7 @@ import {
   recordSharedReview,
   removeSharedAssetLink,
   removeSharedChecklistItem,
+  replaceSharedProjectBrief,
   subscribeToOwnMembership,
   subscribeToWorkspaceProjects,
   toggleSharedChecklistItem,
@@ -61,12 +81,17 @@ import {
 import type {
   ActivityEvent,
   AuthenticatedSession,
+  CreativeDeliverable,
   DeliverableType,
+  DeliverableVersion,
   InboxRequest,
+  ProductionSpec,
   Project,
   ProjectStage,
   ReviewActionType,
   RosterEntry,
+  VersionDecisionType,
+  VersionReview,
   WorkspaceId,
   WorkspaceNotification,
   WorkspaceTask,
@@ -118,12 +143,22 @@ export default function App() {
   const [notificationsReady, setNotificationsReady] = useState(false);
   const [tasksLoadedOnce, setTasksLoadedOnce] = useState(false);
 
+  const [creativeDeliverables, setCreativeDeliverables] = useState<CreativeDeliverable[]>([]);
+  const [creativeLoading, setCreativeLoading] = useState(true);
+  const [productionSpecs, setProductionSpecs] = useState<ProductionSpec[]>([]);
+  const [deliverableVersions, setDeliverableVersions] = useState<DeliverableVersion[]>([]);
+  const [versionReviews, setVersionReviews] = useState<VersionReview[]>([]);
+
   const [connectionError, setConnectionError] = useState("");
   const [retryCounter, setRetryCounter] = useState(0);
 
   const [activeView, setActiveView] = useState<WorkspaceView>("dashboard");
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [focusedTaskId, setFocusedTaskId] = useState<string | null>(null);
+  const [productionContext, setProductionContext] = useState<{
+    projectId: string | null;
+    deliverableId: string | null;
+  }>({ projectId: null, deliverableId: null });
   const [externalStaleError, setExternalStaleError] = useState("");
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -133,6 +168,7 @@ export default function App() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<Project | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   const reconciledKeysRef = useRef<Set<string>>(new Set());
 
@@ -333,13 +369,17 @@ export default function App() {
     );
   }, [authReady, firebaseUser?.uid, session?.email, retryCounter]);
 
-  // Subscribe to Phase 02 collections (tasks, inboxRequests, activityEvents, private notifications)
+  // Subscribe to Phase 02–04 collections (tasks, inboxRequests, activityEvents, notifications, creative, specs, versions, versionReviews)
   useEffect(() => {
     if (!authReady || !firebaseUser || !session) {
       setTasks([]);
       setInboxRequests([]);
       setActivityEvents([]);
       setNotifications([]);
+      setCreativeDeliverables([]);
+      setProductionSpecs([]);
+      setDeliverableVersions([]);
+      setVersionReviews([]);
       setTasksLoadedOnce(false);
       setNotificationsReady(false);
       return;
@@ -347,6 +387,7 @@ export default function App() {
 
     setTasksLoading(true);
     setInboxLoading(true);
+    setCreativeLoading(true);
     setTasksLoadedOnce(false);
     setNotificationsReady(false);
 
@@ -399,11 +440,54 @@ export default function App() {
       }
     );
 
+    const unsubDeliverables = subscribeToCreativeDeliverables(
+      workspaceId,
+      (list) => {
+        setCreativeDeliverables(list);
+        setCreativeLoading(false);
+        setConnectionError("");
+      },
+      (err) => {
+        setCreativeLoading(false);
+        setConnectionError(
+          err instanceof Error ? err.message : "Failed to load creative deliverables."
+        );
+      }
+    );
+
+    const unsubSpecs = subscribeToProductionSpecs(
+      workspaceId,
+      setProductionSpecs,
+      (err) => {
+        console.warn("Could not load production specs:", err);
+      }
+    );
+
+    const unsubVersions = subscribeToDeliverableVersions(
+      workspaceId,
+      setDeliverableVersions,
+      (err) => {
+        console.warn("Could not load deliverable versions:", err);
+      }
+    );
+
+    const unsubVersionReviews = subscribeToVersionReviews(
+      workspaceId,
+      setVersionReviews,
+      (err) => {
+        console.warn("Could not load version reviews:", err);
+      }
+    );
+
     return () => {
       unsubTasks();
       unsubInbox();
       unsubActivity();
       unsubNotifs();
+      unsubDeliverables();
+      unsubSpecs();
+      unsubVersions();
+      unsubVersionReviews();
     };
   }, [authReady, firebaseUser?.uid, session?.email, workspaceId, retryCounter]);
 
@@ -474,13 +558,19 @@ export default function App() {
     setInboxRequests([]);
     setActivityEvents([]);
     setNotifications([]);
+    setCreativeDeliverables([]);
+    setProductionSpecs([]);
+    setDeliverableVersions([]);
+    setVersionReviews([]);
     setSelectedProjectId(null);
     setFocusedTaskId(null);
+    setProductionContext({ projectId: null, deliverableId: null });
     setActiveView("dashboard");
   };
 
   const handleRetry = () => {
     reconciledKeysRef.current.clear();
+    setConnectionError("");
     setRetryCounter((c) => c + 1);
   };
 
@@ -522,6 +612,11 @@ export default function App() {
   const inboxPendingCount = inboxRequests.filter(
     (r) => r.triageStatus === "New" || r.triageStatus === "Needs Info"
   ).length;
+  const creativeCount = creativeDeliverables.filter((d) => d.status !== "Archived").length;
+  const reviewedVersionIds = new Set(versionReviews.map((r) => r.versionId));
+  const pendingApprovalCount = deliverableVersions.filter(
+    (v) => !reviewedVersionIds.has(v.id)
+  ).length;
   const unreadNotificationCount = notifications.filter((n) => !n.read).length;
 
   const handleNavigate = (view: WorkspaceView) => {
@@ -532,12 +627,16 @@ export default function App() {
     if (view !== "tasks") {
       setFocusedTaskId(null);
     }
+    if (view !== "production") {
+      setProductionContext({ projectId: null, deliverableId: null });
+    }
   };
 
   const handleSwitchWorkspace = (nextWs: WorkspaceId) => {
     setWorkspaceId(nextWs);
     setSelectedProjectId(null);
     setFocusedTaskId(null);
+    setProductionContext({ projectId: null, deliverableId: null });
     if (activeView === "project_detail") {
       setActiveView("projects");
     }
@@ -554,9 +653,19 @@ export default function App() {
     setActiveView("tasks");
   };
 
+  const handleOpenProductionForProject = (projectId: string, deliverableId?: string) => {
+    setProductionContext({
+      projectId,
+      deliverableId: deliverableId ?? null,
+    });
+    setActiveView("production");
+  };
+
   const handleFilterByStage = (stage: ProjectStage) => {
     setStageFilter(stage);
-    setActiveView("projects");
+    setTypeFilter("All");
+    setSearchQuery("");
+    handleNavigate("projects");
   };
 
   const handleOpenCreateModal = () => {
@@ -599,8 +708,10 @@ export default function App() {
   };
 
   const handleDeleteProject = async (projectId: string) => {
-    if (!canEdit) return;
-    await deleteSharedProject(workspaceId, projectId);
+    if (session.role !== "owner") {
+      throw new Error("Only active workspace owners can delete projects.");
+    }
+    await deleteSharedProject(workspaceId, projectId, actor);
     setSelectedProjectId(null);
     setActiveView("projects");
   };
@@ -639,7 +750,12 @@ export default function App() {
 
   const handleAddAssetLink = async (
     projectId: string,
-    input: { label: string; url: string; version: string }
+    input: {
+      label: string;
+      url?: string;
+      version: string;
+      proof?: PreparedProofPayload | null;
+    }
   ) => {
     if (!canEdit) return;
     await addSharedAssetLink(workspaceId, projectId, input, actor);
@@ -662,6 +778,59 @@ export default function App() {
   const handleAppendToBrief = async (projectId: string, addition: string) => {
     if (!canEdit) return;
     await appendToSharedProjectBrief(workspaceId, projectId, addition, actor);
+  };
+
+  const handleReplaceBrief = async (projectId: string, newBrief: string) => {
+    if (!canEdit) return;
+    await replaceSharedProjectBrief(workspaceId, projectId, newBrief, actor);
+  };
+
+  // Phase 03 & 04 Handlers
+  const handleCreateDeliverable = async (input: CreativeDeliverableInput) => {
+    if (!canEdit) throw new Error("Editor or owner access is required.");
+    return createCreativeDeliverable(workspaceId, input, actor);
+  };
+
+  const handleUpdateDeliverable = async (
+    deliverableId: string,
+    expectedVersion: number,
+    input: CreativeDeliverableInput
+  ) => {
+    if (!canEdit) return;
+    await updateCreativeDeliverable(workspaceId, deliverableId, expectedVersion, input, actor);
+  };
+
+  const handleDeleteDeliverable = async (deliverableId: string) => {
+    if (!canEdit) return;
+    await deleteCreativeDeliverable(workspaceId, deliverableId);
+  };
+
+  const handleUpdateDeliverableBrief = async (deliverableId: string, newBrief: string) => {
+    if (!canEdit) return;
+    await updateCreativeDeliverableBrief(workspaceId, deliverableId, newBrief, actor);
+  };
+
+  const handleSaveProductionSpec = async (
+    specId: string | null,
+    expectedVersion: number | null,
+    input: ProductionSpecInput
+  ) => {
+    if (!canEdit) throw new Error("Editor or owner access is required.");
+    return saveProductionSpec(workspaceId, specId, expectedVersion, input, actor);
+  };
+
+  const handleSubmitDeliverableVersion = async (input: DeliverableVersionInput) => {
+    if (!canEdit) throw new Error("Editor or owner access is required.");
+    return submitDeliverableVersion(workspaceId, input, actor);
+  };
+
+  const handleRecordVersionReview = async (
+    version: DeliverableVersion,
+    decision: VersionDecisionType,
+    note: string
+  ) => {
+    if (!canEdit) throw new Error("Editor or owner access is required.");
+    return recordVersionReview(workspaceId, version, decision, note, actor);
   };
 
   // Phase 02 Handlers
@@ -743,14 +912,19 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#FAF8F5] text-slate-900 lg:flex">
+    <div className="workspace-shell">
       <Sidebar
         activeView={activeView}
         onNavigate={handleNavigate}
         projectCount={projects.length}
         openTaskCount={openTaskCount}
         inboxPendingCount={inboxPendingCount}
+        creativeCount={creativeCount}
+        pendingApprovalCount={pendingApprovalCount}
         unreadNotificationCount={unreadNotificationCount}
+        memberCount={effectiveRoster.filter((member) => member.status === "active").length}
+        collapsed={sidebarCollapsed}
+        onToggleCollapsed={() => setSidebarCollapsed((collapsed) => !collapsed)}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         session={session}
@@ -760,35 +934,18 @@ export default function App() {
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Compact Mobile Top Bar */}
-        <header className="flex items-center justify-between border-b border-slate-900/15 bg-[#0B132B] px-4 py-3 text-white lg:hidden">
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(true)}
-            aria-label="Open workspace navigation"
-            className="rounded p-1.5 text-slate-200 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-indigo-400"
-          >
-            <Menu className="h-5 w-5" aria-hidden="true" />
-          </button>
-          <span className="text-sm font-semibold tracking-tight whitespace-nowrap">
-            Surasa Creative OS
-          </span>
-          <button
-            type="button"
-            onClick={() => handleNavigate("activity")}
-            aria-label={`Open activity and notifications (${unreadNotificationCount} unread)`}
-            className="relative rounded p-1.5 text-slate-200 hover:bg-white/10"
-          >
-            <Bell className="h-5 w-5" aria-hidden="true" />
-            {unreadNotificationCount > 0 && (
-              <span className="absolute -right-0.5 -top-0.5 rounded bg-amber-400 px-1 text-[10px] font-mono font-semibold text-slate-950">
-                {unreadNotificationCount}
-              </span>
-            )}
-          </button>
-        </header>
+        <WorkspaceHeader
+          projects={projects}
+          tasks={tasks}
+          unreadCount={unreadNotificationCount}
+          syncState={connectionError ? "error" : projectsLoading || tasksLoading ? "syncing" : "ready"}
+          onOpenMenu={() => setMobileMenuOpen(true)}
+          onOpenActivity={() => handleNavigate("activity")}
+          onOpenProject={handleOpenProject}
+          onOpenTask={handleOpenTaskInTasksView}
+        />
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-8 sm:py-8">
+        <main className="workspace-main">
           {workspaceId === "surasa-demo" && (
             <div
               role="status"
@@ -845,11 +1002,20 @@ export default function App() {
                 <DashboardView
                   projects={projects}
                   canEdit={canEdit}
-                  workspaceId={workspaceId}
+                  tasks={tasks}
+                  tasksLoading={tasksLoading}
+                  displayName={session.displayName}
                   onOpenProject={handleOpenProject}
                   onFilterByStage={handleFilterByStage}
                   onOpenCreateModal={handleOpenCreateModal}
-                  onGoToProjects={() => handleNavigate("projects")}
+                  onGoToProjects={() => {
+                    setStageFilter("All");
+                    setTypeFilter("All");
+                    setSearchQuery("");
+                    handleNavigate("projects");
+                  }}
+                  onGoToPlanner={() => handleNavigate("planner")}
+                  onOpenTask={handleOpenTaskInTasksView}
                 />
               )}
 
@@ -925,18 +1091,66 @@ export default function App() {
                 />
               )}
 
+              {activeView === "creative_work" && (
+                <CreativeWorkView
+                  projects={projects}
+                  deliverables={creativeDeliverables}
+                  tasks={tasks}
+                  roster={effectiveRoster}
+                  canEdit={canEdit}
+                  loading={creativeLoading}
+                  onCreateDeliverable={handleCreateDeliverable}
+                  onUpdateDeliverable={handleUpdateDeliverable}
+                  onDeleteDeliverable={handleDeleteDeliverable}
+                  onCreateTask={handleCreateTask}
+                  onOpenProject={handleOpenProject}
+                  onOpenProductionForProject={handleOpenProductionForProject}
+                />
+              )}
+
+              {activeView === "production" && (
+                <ProductionApprovalView
+                  workspaceId={workspaceId}
+                  projects={projects}
+                  deliverables={creativeDeliverables}
+                  specs={productionSpecs}
+                  versions={deliverableVersions}
+                  versionReviews={versionReviews}
+                  session={session}
+                  canEdit={canEdit}
+                  initialProjectId={productionContext.projectId}
+                  initialDeliverableId={productionContext.deliverableId}
+                  onSaveSpec={handleSaveProductionSpec}
+                  onSubmitVersion={handleSubmitDeliverableVersion}
+                  onRecordVersionReview={handleRecordVersionReview}
+                  onOpenProject={handleOpenProject}
+                />
+              )}
+
               {activeView === "project_detail" && selectedProject && (
                 <ProjectDetailView
                   project={selectedProject}
                   allProjects={projects}
                   projectTasks={tasks.filter((t) => t.projectId === selectedProject.id)}
+                  projectDeliverables={creativeDeliverables.filter(
+                    (d) => d.projectId === selectedProject.id
+                  )}
+                  projectSpecs={productionSpecs.filter(
+                    (s) => s.projectId === selectedProject.id
+                  )}
+                  projectVersions={deliverableVersions.filter(
+                    (v) => v.projectId === selectedProject.id
+                  )}
                   roster={effectiveRoster}
                   workspaceId={workspaceId}
                   session={session}
                   canEdit={canEdit}
+                  canDeleteProject={session.role === "owner"}
                   externalStaleError={externalStaleError}
                   onClearExternalStaleError={() => setExternalStaleError("")}
                   onBackToProjects={() => handleNavigate("projects")}
+                  onOpenCreativeWork={() => handleNavigate("creative_work")}
+                  onOpenProduction={(projId) => handleOpenProductionForProject(projId)}
                   onEditProject={() => handleOpenEditModal(selectedProject)}
                   onDeleteProject={handleDeleteProject}
                   onChangeStage={handleChangeStage}
@@ -969,10 +1183,18 @@ export default function App() {
               {activeView === "ai_studio" && (
                 <AIStudioView
                   projects={projects}
+                  deliverables={creativeDeliverables}
+                  specs={productionSpecs}
+                  versions={deliverableVersions}
+                  tasks={tasks}
                   canEdit={canEdit}
                   getAuthToken={getAuthToken}
                   onAppendToBrief={handleAppendToBrief}
+                  onReplaceBrief={handleReplaceBrief}
+                  onUpdateDeliverableBrief={handleUpdateDeliverableBrief}
+                  onCreateTask={handleCreateTask}
                   onOpenProject={handleOpenProject}
+                  onOpenProduction={(projId) => handleOpenProductionForProject(projId)}
                 />
               )}
 

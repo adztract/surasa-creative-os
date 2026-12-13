@@ -19,6 +19,7 @@ import {
   StaleEditError,
   db,
   handleFirestoreError,
+  toSafeFirestoreError,
 } from "../firebase";
 import type {
   ActivityEvent,
@@ -298,7 +299,7 @@ export function subscribeToPrimaryRoster(
       onRoster(entries);
     },
     (err) => {
-      onError(err);
+      onError(toSafeFirestoreError(err, OperationType.LIST));
       try {
         handleFirestoreError(err, OperationType.LIST, path);
       } catch {
@@ -349,7 +350,7 @@ export function subscribeToWorkspaceTasks(
       onTasks(list);
     },
     (err) => {
-      onError(err);
+      onError(toSafeFirestoreError(err, OperationType.LIST));
       try {
         handleFirestoreError(err, OperationType.LIST, path);
       } catch {
@@ -399,7 +400,7 @@ export function subscribeToInboxRequests(
       onRequests(list);
     },
     (err) => {
-      onError(err);
+      onError(toSafeFirestoreError(err, OperationType.LIST));
       try {
         handleFirestoreError(err, OperationType.LIST, path);
       } catch {
@@ -442,7 +443,7 @@ export function subscribeToActivityEvents(
       onEvents(events);
     },
     (err) => {
-      onError(err);
+      onError(toSafeFirestoreError(err, OperationType.LIST));
       try {
         handleFirestoreError(err, OperationType.LIST, path);
       } catch {
@@ -493,7 +494,7 @@ export function subscribeToMyNotifications(
       onNotifications(list);
     },
     (err) => {
-      onError(err);
+      onError(toSafeFirestoreError(err, OperationType.LIST));
       try {
         handleFirestoreError(err, OperationType.LIST, path);
       } catch {

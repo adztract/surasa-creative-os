@@ -70,6 +70,8 @@ export interface AssetLink {
   addedAt: string;
   createdByUid?: string;
   createdByName?: string;
+  proofFileId?: string;
+  mimeType?: string;
 }
 
 export type ReviewActionType = "Comment" | "Approve" | "Request Changes";
@@ -174,14 +176,20 @@ export const ACTIVITY_EVENT_TYPES = [
   "project_created",
   "project_updated",
   "project_stage_changed",
+  "project_deleted",
   "review_recorded",
+  "deliverable_created",
+  "deliverable_updated",
+  "production_spec_updated",
+  "version_submitted",
+  "version_review_recorded",
 ] as const;
 export type ActivityEventType = (typeof ACTIVITY_EVENT_TYPES)[number];
 
 export interface ActivityEvent {
   id: string;
   eventType: ActivityEventType;
-  entityType: "task" | "project" | "inbox";
+  entityType: "task" | "project" | "inbox" | "deliverable" | "production_spec" | "version";
   entityId: string;
   entityTitle: string;
   projectId: string;
@@ -211,6 +219,151 @@ export interface WorkspaceNotification {
   updatedAt: string;
 }
 
+export const CREATIVE_DISCIPLINES = [
+  "Graphic Design",
+  "Advertising & Promotions",
+  "Social & Paid Media",
+  "Video",
+  "Events",
+] as const;
+export type CreativeDiscipline = (typeof CREATIVE_DISCIPLINES)[number];
+
+export const CREATIVE_DELIVERABLE_STATUSES = [
+  "Briefing",
+  "In Production",
+  "Ready for Review",
+  "Changes Requested",
+  "Approved",
+  "Archived",
+] as const;
+export type CreativeDeliverableStatus = (typeof CREATIVE_DELIVERABLE_STATUSES)[number];
+
+export interface CreativeDeliverable {
+  id: string;
+  projectId: string;
+  projectName: string;
+  category: CreativeDiscipline;
+  workflowPreset: string;
+  title: string;
+  brief: string;
+  ownerEmail: string;
+  ownerName: string;
+  targetDate: string; // YYYY-MM-DD or ""
+  milestoneDate: string; // YYYY-MM-DD or ""
+  priority: Priority;
+  status: CreativeDeliverableStatus;
+  version: number;
+  createdByUid: string;
+  createdByName: string;
+  updatedByUid: string;
+  updatedByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const PRODUCTION_COLOR_MODES = [
+  "CMYK",
+  "CMYK + Spot",
+  "Spot / Pantone",
+  "RGB",
+] as const;
+export type ProductionColorMode = (typeof PRODUCTION_COLOR_MODES)[number];
+
+export const LABEL_COPY_STATUSES = [
+  "Placeholder Only",
+  "Approved Copy Attached",
+  "N/A (Non-Food)",
+] as const;
+export type LabelCopyStatus = (typeof LABEL_COPY_STATUSES)[number];
+
+export interface ProductionSpec {
+  id: string;
+  projectId: string;
+  projectName: string;
+  deliverableId: string;
+  deliverableTitle: string;
+  dimensions: string;
+  bleed: string;
+  colorMode: ProductionColorMode;
+  substrateFinish: string;
+  vendorNotes: string;
+  labelCopyStatus: LabelCopyStatus;
+  labelPlaceholdersNote: string;
+  bleedVerified: boolean;
+  cmykVerified: boolean;
+  fontsOutlined: boolean;
+  barcodeQuietZone: boolean;
+  foodLabelPlaceholdersOnly: boolean;
+  version: number;
+  createdByUid: string;
+  createdByName: string;
+  updatedByUid: string;
+  updatedByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const PROOF_ALLOWED_MIME_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "application/pdf",
+] as const;
+export type ProofMimeType = (typeof PROOF_ALLOWED_MIME_TYPES)[number];
+
+export type VersionSourceKind = "https_link" | "firestore_proof" | "both";
+
+export interface DeliverableVersion {
+  id: string;
+  projectId: string;
+  projectName: string;
+  deliverableId: string;
+  deliverableTitle: string;
+  specId: string;
+  versionTag: string;
+  sourceKind: VersionSourceKind;
+  externalUrl: string;
+  proofFileId: string;
+  proofFileName: string;
+  proofMimeType: ProofMimeType | "";
+  proofSizeBytes: number;
+  submissionNote: string;
+  specSummarySnapshot: string;
+  submittedByUid: string;
+  submittedByName: string;
+  submittedByEmail: string;
+  createdAt: string;
+}
+
+export type VersionDecisionType = "Approve" | "Request Changes";
+
+export interface VersionReview {
+  id: string;
+  versionId: string;
+  projectId: string;
+  deliverableId: string;
+  versionTag: string;
+  decision: VersionDecisionType;
+  note: string;
+  reviewerUid: string;
+  reviewerName: string;
+  reviewerEmail: string;
+  createdAt: string;
+}
+
+export interface ProofFileRecord {
+  id: string;
+  projectId: string;
+  deliverableId: string;
+  fileName: string;
+  mimeType: ProofMimeType;
+  sizeBytes: number;
+  contentBase64: string;
+  uploadedByUid: string;
+  uploadedByName: string;
+  createdAt: string;
+}
+
 export type WorkspaceView =
   | "dashboard"
   | "tasks"
@@ -218,12 +371,37 @@ export type WorkspaceView =
   | "inbox"
   | "projects"
   | "project_detail"
+  | "creative_work"
+  | "production"
   | "activity"
   | "ai_studio"
   | "settings";
 
-export type AIOutputType = "creative_brief" | "social_caption" | "shot_list";
+export type AIOutputType =
+  | "creative_brief"
+  | "social_caption"
+  | "shot_list"
+  | "creative_director"
+  | "campaign_planner"
+  | "brief_generator"
+  | "weekly_planner"
+  | "preflight_qa";
+
 export type AILanguage = "English" | "Sinhala";
+
+export interface AIProposedTask {
+  title: string;
+  description: string;
+  priority: Priority;
+  category?: CreativeDiscipline;
+  dueDateOffsetDays?: number;
+}
+
+export interface AIQaFinding {
+  severity: "warning" | "info" | "pass";
+  check: string;
+  detail: string;
+}
 
 export interface AuthenticatedSession {
   uid: string;

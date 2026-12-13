@@ -64,6 +64,14 @@ service cloud.firestore {
       return d is string && (d == '' || isValidDateStr(d));
     }
 
+    function isValidHttpUrl(url) {
+      return url is string && url.size() >= 8 && url.size() <= 1000 && url.matches('^https?://.+');
+    }
+
+    function isValidProofMimeType(mime) {
+      return mime in ['image/png', 'image/jpeg', 'image/webp', 'application/pdf'];
+    }
+
     function isValidWorkspaceId(workspaceId) {
       return workspaceId in ['surasa-primary', 'surasa-demo'];
     }
@@ -188,19 +196,37 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidAssetLink(data) {
-      return data.keys().hasAll([
-          'label', 'url', 'version', 'createdByUid', 'createdByName', 'createdAt'
-        ])
-        && data.keys().hasOnly([
-          'label', 'url', 'version', 'createdByUid', 'createdByName', 'createdAt'
-        ])
-        && data.label is string && data.label.size() >= 1 && data.label.size() <= 160
-        && data.url is string && data.url.size() >= 8 && data.url.size() <= 1000 && data.url.matches('^https?://.+')
-        && data.version is string && data.version.size() >= 1 && data.version.size() <= 40
-        && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
-        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
-        && data.createdAt is timestamp;
+    function isValidAssetLink(data, workspaceId, projectId) {
+      return (
+        // 1. Legacy / standard HTTPS link schema
+        (
+          data.keys().hasAll(['label', 'url', 'version', 'createdByUid', 'createdByName', 'createdAt'])
+          && data.keys().hasOnly(['label', 'url', 'version', 'createdByUid', 'createdByName', 'createdAt'])
+          && data.label is string && data.label.size() >= 1 && data.label.size() <= 160
+          && isValidHttpUrl(data.url)
+          && data.version is string && data.version.size() >= 1 && data.version.size() <= 40
+          && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
+          && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+          && data.createdAt is timestamp
+        )
+        ||
+        // 2. New typed proof schema with proofFileId and mimeType
+        (
+          data.keys().hasAll(['label', 'url', 'version', 'proofFileId', 'mimeType', 'createdByUid', 'createdByName', 'createdAt'])
+          && data.keys().hasOnly(['label', 'url', 'version', 'proofFileId', 'mimeType', 'createdByUid', 'createdByName', 'createdAt'])
+          && data.label is string && data.label.size() >= 1 && data.label.size() <= 160
+          && data.url == 'https://surasa.local/proof'
+          && data.version is string && data.version.size() >= 1 && data.version.size() <= 40
+          && isValidId(data.proofFileId)
+          && data.mimeType in ['image/png', 'image/jpeg', 'image/webp']
+          && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
+          && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+          && data.createdAt is timestamp
+          && existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/proofFiles/$(data.proofFileId))
+          && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/proofFiles/$(data.proofFileId)).data.projectId == projectId
+          && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/proofFiles/$(data.proofFileId)).data.mimeType == data.mimeType
+        )
+      );
     }
 
     function isValidReviewEntry(data) {
@@ -300,9 +326,11 @@ service cloud.firestore {
           'task_created', 'task_updated', 'task_completed', 'task_reopened',
           'task_archived', 'task_rescheduled',
           'inbox_created', 'inbox_triaged', 'inbox_converted',
-          'project_created', 'project_updated', 'project_stage_changed', 'review_recorded'
+          'project_created', 'project_updated', 'project_stage_changed', 'project_deleted', 'review_recorded',
+          'deliverable_created', 'deliverable_updated',
+          'production_spec_updated', 'version_submitted', 'version_review_recorded'
         ]
-        && data.entityType in ['task', 'project', 'inbox']
+        && data.entityType in ['task', 'project', 'inbox', 'deliverable', 'production_spec', 'version']
         && isValidId(data.entityId)
         && data.entityTitle is string && data.entityTitle.size() >= 1 && data.entityTitle.size() <= 160
         && isValidIdOrEmpty(data.projectId)
@@ -337,6 +365,169 @@ service cloud.firestore {
         && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidCreativeDeliverable(data) {
+      return data.keys().hasAll([
+          'projectId', 'projectName', 'category', 'workflowPreset', 'title', 'brief',
+          'ownerEmail', 'ownerName', 'targetDate', 'milestoneDate', 'priority', 'status',
+          'version', 'createdByUid', 'createdByName', 'updatedByUid', 'updatedByName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'projectId', 'projectName', 'category', 'workflowPreset', 'title', 'brief',
+          'ownerEmail', 'ownerName', 'targetDate', 'milestoneDate', 'priority', 'status',
+          'version', 'createdByUid', 'createdByName', 'updatedByUid', 'updatedByName',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.projectId)
+        && data.projectName is string && data.projectName.size() >= 1 && data.projectName.size() <= 160
+        && data.category in ['Graphic Design', 'Advertising & Promotions', 'Social & Paid Media', 'Video', 'Events']
+        && data.workflowPreset is string && data.workflowPreset.size() >= 1 && data.workflowPreset.size() <= 80
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.brief is string && data.brief.size() <= 12000
+        && isValidEmailOrEmpty(data.ownerEmail)
+        && data.ownerName is string && data.ownerName.size() <= 120
+        && isValidDateOrEmpty(data.targetDate)
+        && isValidDateOrEmpty(data.milestoneDate)
+        && data.priority in ['High', 'Medium', 'Low']
+        && data.status in ['Briefing', 'In Production', 'Ready for Review', 'Changes Requested', 'Approved', 'Archived']
+        && data.version is int && data.version >= 1
+        && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128
+        && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProductionSpec(data) {
+      return data.keys().hasAll([
+          'projectId', 'projectName', 'deliverableId', 'deliverableTitle', 'dimensions', 'bleed',
+          'colorMode', 'substrateFinish', 'vendorNotes', 'labelCopyStatus', 'labelPlaceholdersNote',
+          'bleedVerified', 'cmykVerified', 'fontsOutlined', 'barcodeQuietZone', 'foodLabelPlaceholdersOnly',
+          'version', 'createdByUid', 'createdByName', 'updatedByUid', 'updatedByName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'projectId', 'projectName', 'deliverableId', 'deliverableTitle', 'dimensions', 'bleed',
+          'colorMode', 'substrateFinish', 'vendorNotes', 'labelCopyStatus', 'labelPlaceholdersNote',
+          'bleedVerified', 'cmykVerified', 'fontsOutlined', 'barcodeQuietZone', 'foodLabelPlaceholdersOnly',
+          'version', 'createdByUid', 'createdByName', 'updatedByUid', 'updatedByName',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.projectId)
+        && data.projectName is string && data.projectName.size() >= 1 && data.projectName.size() <= 160
+        && isValidIdOrEmpty(data.deliverableId)
+        && data.deliverableTitle is string && data.deliverableTitle.size() <= 160
+        && data.dimensions is string && data.dimensions.size() <= 160
+        && data.bleed is string && data.bleed.size() <= 80
+        && data.colorMode in ['CMYK', 'CMYK + Spot', 'Spot / Pantone', 'RGB']
+        && data.substrateFinish is string && data.substrateFinish.size() <= 240
+        && data.vendorNotes is string && data.vendorNotes.size() <= 4000
+        && data.labelCopyStatus in ['Placeholder Only', 'Approved Copy Attached', 'N/A (Non-Food)']
+        && data.labelPlaceholdersNote is string && data.labelPlaceholdersNote.size() <= 2000
+        && data.bleedVerified is bool
+        && data.cmykVerified is bool
+        && data.fontsOutlined is bool
+        && data.barcodeQuietZone is bool
+        && data.foodLabelPlaceholdersOnly is bool
+        && data.version is int && data.version >= 1
+        && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128
+        && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDeliverableVersion(data) {
+      return data.keys().hasAll([
+          'projectId', 'projectName', 'deliverableId', 'deliverableTitle', 'specId',
+          'versionTag', 'sourceKind', 'externalUrl', 'proofFileId', 'proofFileName',
+          'proofMimeType', 'proofSizeBytes', 'submissionNote', 'specSummarySnapshot',
+          'submittedByUid', 'submittedByName', 'submittedByEmail', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'projectId', 'projectName', 'deliverableId', 'deliverableTitle', 'specId',
+          'versionTag', 'sourceKind', 'externalUrl', 'proofFileId', 'proofFileName',
+          'proofMimeType', 'proofSizeBytes', 'submissionNote', 'specSummarySnapshot',
+          'submittedByUid', 'submittedByName', 'submittedByEmail', 'createdAt'
+        ])
+        && isValidId(data.projectId)
+        && data.projectName is string && data.projectName.size() >= 1 && data.projectName.size() <= 160
+        && isValidIdOrEmpty(data.deliverableId)
+        && data.deliverableTitle is string && data.deliverableTitle.size() >= 1 && data.deliverableTitle.size() <= 160
+        && isValidIdOrEmpty(data.specId)
+        && data.versionTag is string && data.versionTag.size() >= 1 && data.versionTag.size() <= 40
+        && data.sourceKind in ['https_link', 'firestore_proof', 'both']
+        && data.externalUrl is string
+        && (
+          (data.sourceKind == 'firestore_proof' && (data.externalUrl == '' || isValidHttpUrl(data.externalUrl)))
+          || (data.sourceKind in ['https_link', 'both'] && isValidHttpUrl(data.externalUrl))
+        )
+        && isValidIdOrEmpty(data.proofFileId)
+        && data.proofFileName is string && data.proofFileName.size() <= 180
+        && data.proofMimeType is string
+        && data.proofSizeBytes is int && data.proofSizeBytes >= 0 && data.proofSizeBytes <= 307200
+        && (
+          (data.sourceKind == 'https_link' && data.proofFileId == '' && data.proofMimeType == '' && data.proofSizeBytes == 0)
+          || (
+            data.sourceKind in ['firestore_proof', 'both']
+            && isValidId(data.proofFileId)
+            && isValidProofMimeType(data.proofMimeType)
+            && data.proofSizeBytes >= 1
+            && data.proofSizeBytes <= 307200
+            && data.proofFileName.size() >= 1
+          )
+        )
+        && data.submissionNote is string && data.submissionNote.size() <= 2000
+        && data.specSummarySnapshot is string && data.specSummarySnapshot.size() <= 600
+        && data.submittedByUid is string && data.submittedByUid.size() >= 1 && data.submittedByUid.size() <= 128
+        && data.submittedByName is string && data.submittedByName.size() >= 1 && data.submittedByName.size() <= 120
+        && isValidEmail(data.submittedByEmail)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidVersionReview(data) {
+      return data.keys().hasAll([
+          'versionId', 'projectId', 'deliverableId', 'versionTag', 'decision',
+          'note', 'reviewerUid', 'reviewerName', 'reviewerEmail', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'versionId', 'projectId', 'deliverableId', 'versionTag', 'decision',
+          'note', 'reviewerUid', 'reviewerName', 'reviewerEmail', 'createdAt'
+        ])
+        && isValidId(data.versionId)
+        && isValidId(data.projectId)
+        && isValidIdOrEmpty(data.deliverableId)
+        && data.versionTag is string && data.versionTag.size() >= 1 && data.versionTag.size() <= 40
+        && data.decision in ['Approve', 'Request Changes']
+        && data.note is string && data.note.size() <= 4000
+        && data.reviewerUid is string && data.reviewerUid.size() >= 1 && data.reviewerUid.size() <= 128
+        && data.reviewerName is string && data.reviewerName.size() >= 1 && data.reviewerName.size() <= 120
+        && isValidEmail(data.reviewerEmail)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidProofFile(data) {
+      return data.keys().hasAll([
+          'projectId', 'deliverableId', 'fileName', 'mimeType', 'sizeBytes',
+          'contentBase64', 'uploadedByUid', 'uploadedByName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'projectId', 'deliverableId', 'fileName', 'mimeType', 'sizeBytes',
+          'contentBase64', 'uploadedByUid', 'uploadedByName', 'createdAt'
+        ])
+        && isValidId(data.projectId)
+        && isValidIdOrEmpty(data.deliverableId)
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180
+        && isValidProofMimeType(data.mimeType)
+        && data.sizeBytes is int && data.sizeBytes >= 1 && data.sizeBytes <= 307200
+        && data.contentBase64 is string && data.contentBase64.size() >= 4 && data.contentBase64.size() <= 420000
+        && data.uploadedByUid is string && data.uploadedByUid.size() >= 1 && data.uploadedByUid.size() <= 128
+        && data.uploadedByName is string && data.uploadedByName.size() >= 1 && data.uploadedByName.size() <= 120
+        && data.createdAt is timestamp;
     }
 
     // -------------------------------------------------------------------------
@@ -549,7 +740,7 @@ service cloud.firestore {
               'stage', 'version', 'updatedByUid', 'updatedByName', 'updatedAt'
             ])
             ||
-            // Action: Append AI draft to brief
+            // Action: Append or replace brief from AI Studio
             incoming().diff(existing()).affectedKeys().hasOnly([
               'brief', 'version', 'updatedByUid', 'updatedByName', 'updatedAt'
             ])
@@ -562,10 +753,7 @@ service cloud.firestore {
         allow delete: if isVerifiedUser()
           && isValidWorkspaceId(workspaceId)
           && isValidId(projectId)
-          && (
-            (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
-            || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
-          );
+          && isWorkspaceOwner();
 
         // Per-item checklist steps
         match /checklistItems/{itemId} {
@@ -639,7 +827,7 @@ service cloud.firestore {
             && isValidWorkspaceId(workspaceId)
             && isValidId(projectId)
             && isValidId(assetId)
-            && isValidAssetLink(incoming())
+            && isValidAssetLink(incoming(), workspaceId, projectId)
             && incoming().createdByUid == request.auth.uid
             && incoming().createdAt == request.time
             && existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(projectId))
@@ -720,7 +908,13 @@ service cloud.firestore {
               || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
             );
 
-          allow update, delete: if false;
+          allow update: if false;
+          allow delete: if isVerifiedUser()
+            && isValidWorkspaceId(workspaceId)
+            && isValidId(reviewId)
+            && isWorkspaceOwner()
+            && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(projectId))
+            && !existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(projectId));
         }
       }
 
@@ -876,6 +1070,16 @@ service cloud.firestore {
           && incoming().actorEmail == authEmail()
           && incoming().createdAt == request.time
           && (
+            incoming().eventType != 'project_deleted'
+            || (
+              isWorkspaceOwner()
+              && incoming().entityType == 'project'
+              && incoming().projectId == ''
+              && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(incoming().entityId))
+              && !existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(incoming().entityId))
+            )
+          )
+          && (
             (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
             || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
           );
@@ -934,6 +1138,241 @@ service cloud.firestore {
           && isActiveMember();
 
         allow delete: if false;
+      }
+
+      // Phase 03: Project-Linked Creative Deliverables
+      match /creativeDeliverables/{deliverableId} {
+        allow get: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(deliverableId)
+          && isActiveMember();
+
+        allow list: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isActiveMember();
+
+        allow create: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(deliverableId)
+          && isValidCreativeDeliverable(incoming())
+          && incoming().version == 1
+          && incoming().createdByUid == request.auth.uid
+          && incoming().updatedByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(incoming().projectId))
+          && (
+            (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+            || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+          );
+
+        allow update: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(deliverableId)
+          && isValidCreativeDeliverable(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdByName == existing().createdByName
+          && incoming().version == existing().version + 1
+          && incoming().updatedByUid == request.auth.uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'projectId', 'projectName', 'category', 'workflowPreset', 'title', 'brief',
+            'ownerEmail', 'ownerName', 'targetDate', 'milestoneDate', 'priority', 'status',
+            'version', 'updatedByUid', 'updatedByName', 'updatedAt'
+          ])
+          && (
+            incoming().projectId == existing().projectId
+            || existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(incoming().projectId))
+          )
+          && (
+            (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+            || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(deliverableId)
+          && (
+            (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+            || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+          );
+      }
+
+      // Phase 04: Packaging & Print Production Specs & Preflight
+      match /productionSpecs/{specId} {
+        allow get: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(specId)
+          && isActiveMember();
+
+        allow list: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isActiveMember();
+
+        allow create: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(specId)
+          && isValidProductionSpec(incoming())
+          && incoming().version == 1
+          && incoming().createdByUid == request.auth.uid
+          && incoming().updatedByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(incoming().projectId))
+          && (
+            incoming().deliverableId == ''
+            || existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/creativeDeliverables/$(incoming().deliverableId))
+          )
+          && (
+            (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+            || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+          );
+
+        allow update: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(specId)
+          && isValidProductionSpec(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdByName == existing().createdByName
+          && incoming().version == existing().version + 1
+          && incoming().updatedByUid == request.auth.uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'projectId', 'projectName', 'deliverableId', 'deliverableTitle', 'dimensions', 'bleed',
+            'colorMode', 'substrateFinish', 'vendorNotes', 'labelCopyStatus', 'labelPlaceholdersNote',
+            'bleedVerified', 'cmykVerified', 'fontsOutlined', 'barcodeQuietZone', 'foodLabelPlaceholdersOnly',
+            'version', 'updatedByUid', 'updatedByName', 'updatedAt'
+          ])
+          && (
+            incoming().projectId == existing().projectId
+            || existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(incoming().projectId))
+          )
+          && (
+            incoming().deliverableId == ''
+            || incoming().deliverableId == existing().deliverableId
+            || existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/creativeDeliverables/$(incoming().deliverableId))
+          )
+          && (
+            (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+            || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(specId)
+          && (
+            (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+            || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+          );
+      }
+
+      // Phase 04: Immutable Deliverable Proof / Link Versions
+      match /deliverableVersions/{versionId} {
+        allow get: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(versionId)
+          && isActiveMember();
+
+        allow list: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isActiveMember();
+
+        allow create: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(versionId)
+          && isValidDeliverableVersion(incoming())
+          && incoming().submittedByUid == request.auth.uid
+          && incoming().submittedByEmail == authEmail()
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(incoming().projectId))
+          && (
+            incoming().deliverableId == ''
+            || existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/creativeDeliverables/$(incoming().deliverableId))
+          )
+          && (
+            incoming().proofFileId == ''
+            || existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/proofFiles/$(incoming().proofFileId))
+          )
+          && (
+            (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+            || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+          );
+
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(versionId)
+          && isWorkspaceOwner()
+          && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(existing().projectId))
+          && !existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(existing().projectId));
+      }
+
+      // Phase 04: Immutable Approval & Change-Request Reviews per Version
+      match /versionReviews/{reviewId} {
+        allow get: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(reviewId)
+          && isActiveMember();
+
+        allow list: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isActiveMember();
+
+        allow create: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(reviewId)
+          && isValidVersionReview(incoming())
+          && incoming().reviewerUid == request.auth.uid
+          && incoming().reviewerEmail == authEmail()
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/deliverableVersions/$(incoming().versionId))
+          && existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(incoming().projectId))
+          && (
+            (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+            || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+          );
+
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(reviewId)
+          && isWorkspaceOwner()
+          && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(existing().projectId))
+          && !existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(existing().projectId));
+      }
+
+      // Phase 04: Bounded Private Small Proofs (<= 300 KB PNG/JPEG/WEBP/PDF)
+      match /proofFiles/{proofId} {
+        allow get: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(proofId)
+          && isActiveMember();
+
+        allow list: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isActiveMember();
+
+        allow create: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(proofId)
+          && isValidProofFile(incoming())
+          && incoming().uploadedByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(incoming().projectId))
+          && (
+            (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+            || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+          );
+
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidWorkspaceId(workspaceId)
+          && isValidId(proofId)
+          && isWorkspaceOwner()
+          && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(existing().projectId))
+          && !existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/projects/$(existing().projectId));
       }
     }
   }

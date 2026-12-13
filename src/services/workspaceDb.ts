@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   limit,
   onSnapshot,
@@ -12,6 +13,7 @@ import {
   setDoc,
   Timestamp,
   updateDoc,
+  where,
   writeBatch,
   type Unsubscribe,
 } from "firebase/firestore";
@@ -19,8 +21,10 @@ import { SEED_PROJECTS } from "../data/seedProjects";
 import {
   OperationType,
   StaleEditError,
+  auth,
   db,
   handleFirestoreError,
+  toSafeFirestoreError,
 } from "../firebase";
 import type {
   ActivityEventType,
@@ -38,6 +42,7 @@ import type {
 } from "../types";
 import { normalizeSafeHttpUrl } from "../utils/url";
 import type { ImportPreviewItem } from "./legacyImport";
+import type { PreparedProofPayload } from "./creativeProductionDb";
 
 export interface ActorIdentity {
   uid: string;
@@ -540,11 +545,11 @@ export function subscribeToWorkspaceProjects(
         }));
         onProjects(merged);
       } catch (err) {
-        if (!cancelled) onError(err);
+        if (!cancelled) onError(toSafeFirestoreError(err, OperationType.LIST));
       }
     },
     (error) => {
-      if (!cancelled) onError(error);
+      if (!cancelled) onError(toSafeFirestoreError(error, OperationType.LIST));
     }
   );
 
@@ -598,7 +603,7 @@ export function subscribeToProjectSubcollections(
       });
       callbacks.onChecklist(items);
     },
-    (err) => callbacks.onError(err)
+    (err) => callbacks.onError(toSafeFirestoreError(err, OperationType.LIST))
   );
 
   const unsubAssets = onSnapshot(
@@ -614,11 +619,13 @@ export function subscribeToProjectSubcollections(
           addedAt: toIsoString(d.createdAt),
           createdByUid: String(d.createdByUid ?? ""),
           createdByName: String(d.createdByName ?? ""),
+          proofFileId: String(d.proofFileId ?? ""),
+          mimeType: String(d.mimeType ?? ""),
         };
       });
       callbacks.onAssets(assets);
     },
-    (err) => callbacks.onError(err)
+    (err) => callbacks.onError(toSafeFirestoreError(err, OperationType.LIST))
   );
 
   const unsubReviews = onSnapshot(
@@ -638,7 +645,7 @@ export function subscribeToProjectSubcollections(
       });
       callbacks.onReviews(reviews);
     },
-    (err) => callbacks.onError(err)
+    (err) => callbacks.onError(toSafeFirestoreError(err, OperationType.LIST))
   );
 
   return () => {
@@ -883,24 +890,209 @@ export async function appendToSharedProjectBrief(
   }
 }
 
-export async function deleteSharedProject(
+export async function replaceSharedProjectBrief(
   workspaceId: WorkspaceId,
-  projectId: string
+  projectId: string,
+  newBrief: string,
+  actor: ActorIdentity
 ): Promise<void> {
   const projectPath = `workspaces/${workspaceId}/projects/${projectId}`;
+  const projectRef = doc(db, "workspaces", workspaceId, "projects", projectId);
+
   try {
-    const subcollections = ["checklistItems", "assetLinks", "reviews"] as const;
-    for (const sub of subcollections) {
-      const snap = await getDocs(
-        query(collection(db, "workspaces", workspaceId, "projects", projectId, sub), limit(100))
-      );
-      if (!snap.empty) {
-        const batch = writeBatch(db);
-        snap.docs.forEach((d) => batch.delete(d.ref));
-        await batch.commit();
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(projectRef);
+      if (!snap.exists()) {
+        throw new Error("Project no longer exists.");
+      }
+      const data = snap.data();
+      const latestVersion = typeof data.version === "number" ? data.version : 1;
+
+      tx.update(projectRef, {
+        brief: clampStr(newBrief, 20000),
+        version: latestVersion + 1,
+        updatedByUid: actor.uid,
+        updatedByName: actor.displayName,
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, projectPath);
+  }
+}
+
+async function deleteBatchedCollectionQuery(
+  buildQuery: () => ReturnType<typeof query>
+): Promise<void> {
+  while (true) {
+    const snap = await getDocs(buildQuery());
+    if (snap.empty) break;
+    const batch = writeBatch(db);
+    snap.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+    if (snap.size < 200) break;
+  }
+}
+
+export async function deleteSharedProject(
+  workspaceId: WorkspaceId,
+  projectId: string,
+  actor?: ActorIdentity
+): Promise<void> {
+  const projectPath = `workspaces/${workspaceId}/projects/${projectId}`;
+  const projectRef = doc(db, "workspaces", workspaceId, "projects", projectId);
+
+  const effectiveActor: ActorIdentity | null =
+    actor ??
+    (auth.currentUser?.uid && auth.currentUser?.email
+      ? {
+          uid: auth.currentUser.uid,
+          email: auth.currentUser.email.trim().toLowerCase(),
+          displayName:
+            clampStr(
+              auth.currentUser.displayName || auth.currentUser.email,
+              120
+            ) || auth.currentUser.email,
+        }
+      : null);
+
+  try {
+    const projectSnap = await getDoc(projectRef);
+    if (!projectSnap.exists()) {
+      return;
+    }
+    const projectName = String(projectSnap.data().name ?? "Project");
+
+    // 1. Preserve operational tasks by cleanly unlinking them from the deleted project
+    if (effectiveActor) {
+      while (true) {
+        const taskSnap = await getDocs(
+          query(
+            collection(db, "workspaces", workspaceId, "tasks"),
+            where("projectId", "==", projectId),
+            limit(200)
+          )
+        );
+        if (taskSnap.empty) break;
+        const unlinkBatch = writeBatch(db);
+        taskSnap.docs.forEach((taskDoc) => {
+          const prev = taskDoc.data();
+          const prevVersion = typeof prev.version === "number" ? prev.version : 1;
+          unlinkBatch.update(taskDoc.ref, {
+            projectId: "",
+            projectName: "",
+            version: prevVersion + 1,
+            updatedByUid: effectiveActor.uid,
+            updatedByName: effectiveActor.displayName,
+            updatedAt: serverTimestamp(),
+          });
+        });
+        await unlinkBatch.commit();
+        if (taskSnap.size < 200) break;
       }
     }
-    await deleteDoc(doc(db, "workspaces", workspaceId, "projects", projectId));
+
+    // 2. Delete mutable child subcollections and project-bound Phase 03/04 records
+    await deleteBatchedCollectionQuery(() =>
+      query(
+        collection(db, "workspaces", workspaceId, "projects", projectId, "checklistItems"),
+        limit(200)
+      )
+    );
+    await deleteBatchedCollectionQuery(() =>
+      query(
+        collection(db, "workspaces", workspaceId, "projects", projectId, "assetLinks"),
+        limit(200)
+      )
+    );
+    await deleteBatchedCollectionQuery(() =>
+      query(
+        collection(db, "workspaces", workspaceId, "creativeDeliverables"),
+        where("projectId", "==", projectId),
+        limit(200)
+      )
+    );
+    await deleteBatchedCollectionQuery(() =>
+      query(
+        collection(db, "workspaces", workspaceId, "productionSpecs"),
+        where("projectId", "==", projectId),
+        limit(200)
+      )
+    );
+
+    // 3. Atomically delete immutable review/version/proof records together with the parent project
+    //    so Firestore rules (!existsAfter(project)) remain satisfied and partial orphan deletes cannot occur.
+    const [reviewsSnap, versionsSnap, versionReviewsSnap, proofFilesSnap] = await Promise.all([
+      getDocs(
+        query(
+          collection(db, "workspaces", workspaceId, "projects", projectId, "reviews"),
+          limit(400)
+        )
+      ),
+      getDocs(
+        query(
+          collection(db, "workspaces", workspaceId, "deliverableVersions"),
+          where("projectId", "==", projectId),
+          limit(400)
+        )
+      ),
+      getDocs(
+        query(
+          collection(db, "workspaces", workspaceId, "versionReviews"),
+          where("projectId", "==", projectId),
+          limit(400)
+        )
+      ),
+      getDocs(
+        query(
+          collection(db, "workspaces", workspaceId, "proofFiles"),
+          where("projectId", "==", projectId),
+          limit(400)
+        )
+      ),
+    ]);
+
+    const totalAtomicDeletes =
+      reviewsSnap.size +
+      versionsSnap.size +
+      versionReviewsSnap.size +
+      proofFilesSnap.size +
+      1 +
+      (effectiveActor ? 1 : 0);
+
+    if (totalAtomicDeletes > 450) {
+      throw new Error(
+        "This project has too many immutable review or proof records to delete in one atomic batch."
+      );
+    }
+
+    const finalBatch = writeBatch(db);
+    reviewsSnap.docs.forEach((d) => finalBatch.delete(d.ref));
+    versionsSnap.docs.forEach((d) => finalBatch.delete(d.ref));
+    versionReviewsSnap.docs.forEach((d) => finalBatch.delete(d.ref));
+    proofFilesSnap.docs.forEach((d) => finalBatch.delete(d.ref));
+    finalBatch.delete(projectRef);
+
+    if (effectiveActor) {
+      const actRef = doc(db, "workspaces", workspaceId, "activityEvents", makeSafeId("act"));
+      finalBatch.set(actRef, {
+        eventType: "project_deleted" satisfies ActivityEventType,
+        entityType: "project",
+        entityId: projectId,
+        entityTitle: clampStr(projectName, 160) || "Project",
+        projectId: "",
+        summary: clampStr(
+          `Owner deleted project "${projectName}" (preserved operational tasks)`,
+          500
+        ),
+        actorUid: effectiveActor.uid,
+        actorName: effectiveActor.displayName,
+        actorEmail: effectiveActor.email,
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    await finalBatch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, projectPath);
   }
@@ -971,14 +1163,30 @@ export async function removeSharedChecklistItem(
 export async function addSharedAssetLink(
   workspaceId: WorkspaceId,
   projectId: string,
-  input: { label: string; url: string; version: string },
+  input: {
+    label: string;
+    url?: string;
+    version: string;
+    proof?: PreparedProofPayload | null;
+  },
   actor: ActorIdentity
 ): Promise<void> {
   const label = clampStr(input.label, 160);
-  const safeUrl = normalizeSafeHttpUrl(input.url);
   const version = clampStr(input.version || "v1.0", 40) || "v1.0";
-  if (!label || !safeUrl || safeUrl.length > 1000) {
-    throw new Error("Valid asset label and http(s) URL are required.");
+  if (!label) {
+    throw new Error("Asset label is required.");
+  }
+
+  let safeUrl = input.url ? normalizeSafeHttpUrl(input.url) : null;
+  let proofFileId = "";
+  let mimeType = "";
+
+  if (input.proof) {
+    proofFileId = makeSafeId("prf");
+    mimeType = input.proof.mimeType;
+    safeUrl = "https://surasa.local/proof";
+  } else if (!safeUrl) {
+    throw new Error("Provide a valid http:// or https:// URL or upload a compressed image asset.");
   }
 
   const assetId = makeSafeId("asset");
@@ -986,14 +1194,38 @@ export async function addSharedAssetLink(
   const ref = doc(db, "workspaces", workspaceId, "projects", projectId, "assetLinks", assetId);
 
   try {
-    await setDoc(ref, {
+    const batch = writeBatch(db);
+    if (input.proof) {
+      const proofRef = doc(db, "workspaces", workspaceId, "proofFiles", proofFileId);
+      batch.set(proofRef, {
+        projectId,
+        deliverableId: "",
+        fileName: clampStr(input.proof.fileName, 180),
+        mimeType: input.proof.mimeType,
+        sizeBytes: input.proof.sizeBytes,
+        contentBase64: input.proof.contentBase64,
+        uploadedByUid: actor.uid,
+        uploadedByName: actor.displayName,
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    const linkData: Record<string, unknown> = {
       label,
-      url: safeUrl,
+      url: safeUrl ?? "",
       version,
       createdByUid: actor.uid,
       createdByName: actor.displayName,
       createdAt: serverTimestamp(),
-    });
+    };
+    if (input.proof) {
+      linkData.proofFileId = proofFileId;
+      linkData.mimeType = mimeType;
+    }
+
+    batch.set(ref, linkData);
+
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -1285,7 +1517,7 @@ export async function seedIsolatedDemoWorkspace(actor: ActorIdentity): Promise<v
       query(collection(db, "workspaces", "surasa-demo", "projects"), limit(100))
     );
     for (const pDoc of existingDemoProjects.docs) {
-      await deleteSharedProject("surasa-demo", pDoc.id);
+      await deleteSharedProject("surasa-demo", pDoc.id, actor);
     }
 
     const demoPreviewItems: ImportPreviewItem[] = SEED_PROJECTS.map((project) => ({

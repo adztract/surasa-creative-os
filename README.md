@@ -22,12 +22,28 @@ Internal creative production workspace for **Surasa Lanka (Pvt) Ltd**, backed by
 - **Work Inbox & Idempotent Conversion**: Submit, filter, and triage internal creative requests (`New`, `Triaged`, `Needs Info`, `Declined`, `Converted`). Includes a **reversible Draft Project Preview** modal before executing an atomic, idempotent conversion (`from-req-{requestId}`) into a shared project with initial checklist items.
 - **Workspace Activity History & Private In-App Notifications**: Immutable `activityEvents` audit log across tasks, inbox requests, and projects, paired with strictly recipient-private `notifications` (`recipientEmail == authEmail()`) for assignments, reassignments, and deduplicated due-soon/overdue reminders, with unread badge, mark-read/mark-all-read, and deep links.
 
+### Phase 03 — Creative Operations
+- **Integrated Creative Work Workspace (`Creative Work`)**: Project-linked creative deliverable tracking across all five studio disciplines (**Graphic Design**, **Advertising & Promotions**, **Social & Paid Media**, **Video**, and **Events**).
+- **Category-Specific Brief Templates & Reusable Workflows**: Insert structured templates or generate sequenced tasks & milestones directly into the Phase 02 `tasks` board using reusable workflows (`Static Design System`, `Integrated Ad Campaign`, `Social Content & Paid Creative Kit`, `Video Shot & Production Checklist`, `Event Collateral & Wayfinding`).
+- **No Fake Integrations**: Social and campaign workflows stay grounded in real internal deliverables, deadlines, and asset handoff — no simulated ad-account connections or fake publishing.
+
+### Phase 04 — Packaging & Print Production & Internal Approval Queue
+- **Print Spec & Preflight Tracker (`Print & Approvals`)**: Record exact dimensions, bleed, color mode (`CMYK`, `CMYK + Spot`, `Spot / Pantone`, `RGB`), substrate/finish, vendor notes, 5-point mechanical preflight checklist, and explicit food-label placeholder discipline (never fabricating factual ingredient/nutrition claims).
+- **Deterministic Local Preflight QA**: Runs offline/without AI keys to flag missing dimensions/bleed, RGB press warnings, unchecked preflight gates, and unflagged food-label claims.
+- **Immutable Deliverable Versions & Approval Queue**: Submit versioned releases (`v1.0`, `v1.1`) backed by mandatory **Versioned HTTPS Links** and/or **Bounded Private Proof Uploads** (up to `300 KB` PNG/JPEG/WEBP/PDF stored safely in `proofFiles` with strict MIME allowlist, SVG/HTML blocking, and Blob download/preview). Record immutable **Approve** or **Request Changes** decisions with verified reviewer identity and `serverTimestamp()`, automatically syncing linked deliverable status and workspace activity history.
+
+### Phase 05 — Grounded AI Creative Intelligence
+- **Expanded Server-Verified Modes (`POST /api/ai/generate`)**: Supports **Creative Director**, **Campaign Planner**, **Brief Generator**, **Weekly Planner**, and **Advisory Preflight QA** alongside **Creative Brief**, **Social Caption**, and **Shot List** in **English** or **Sinhala**.
+- **Workspace Grounding & Explicit Review Gate**: Grounds prompts in the selected project, linked creative deliverables, print specs, active tasks, and current `Asia/Colombo` date. Outputs load into an editable review pane and checkable Proposed Tasks list so teammates inspect/edit before appending/replacing briefs or creating shared tasks. AI QA findings are explicitly labeled **Advisory Only**.
+
 ## Operational Behavior & Limitations
 
 - **`Asia/Colombo` Calendar Boundaries**: All due deltas, planner dates, weekly calendars, and timestamps use explicit `Asia/Colombo` (UTC+05:30) calendar day math regardless of browser timezone.
 - **App-Open Due & Overdue Reminders (In-App Only)**: Due-today, due-tomorrow (`due_soon`), and `overdue` notifications are evaluated automatically on app open / task sync for the signed-in user's assigned non-archived open tasks, using deterministic document IDs (`rem-{kind}-{taskId}-{colomboDate}-{hash}`) inside a transaction to prevent duplicates. No external email, SMS, or background push notifications are sent.
 - **Teammate Roster Privacy**: Full membership audit records (`/workspaces/surasa-primary/members`) remain owner-only for `list`. A minimal `roster` directory (`email`, `displayName`, `role`, `status`) is synced by owners so editors/viewers can select assignees without reading member audit metadata.
-- **Starter Tier Architecture**: Firestore reads/writes and Phase 02 operations run via the authenticated Firebase Web SDK gated by deployed `firestore.rules`; server-side routes (`/api/workspace/session`, `/api/ai/generate`) verify Google ID tokens via `firebase-admin/auth` and check membership via Firestore REST API using the caller's token.
+- **Bounded Firestore Proofs vs. Firebase Cloud Storage**: On AI Studio's Starter Tier without Cloud Storage provisioned, large print-ready masters and video cuts **must** use **Versioned HTTPS Links** (Drive/CDN), while lightweight visual proofs (`<= 300 KB` PNG/JPEG/WEBP/PDF) can be stored privately inside Firestore `proofFiles` (strictly capped at `307,200` bytes / `420,000` base64 chars and blocked from SVG/HTML execution by `firestore.rules`). To upgrade to multi-megabyte direct uploads later, provision Firebase Cloud Storage on a Blaze project and deploy member-gated Storage rules.
+- **AI Key Availability**: When `GEMINI_API_KEY` is unset on the server, `/api/health` reports `aiConfigured: false`, `POST /api/ai/generate` returns HTTP `503`, and Deterministic Preflight QA continues operating locally.
+- **Starter Tier Architecture**: Firestore reads/writes and Phases 01–04 operations run via the authenticated Firebase Web SDK gated by deployed `firestore.rules`; server-side routes (`/api/workspace/session`, `/api/ai/generate`) verify Google ID tokens via `firebase-admin/auth` and check membership via Firestore REST API using the caller's token.
 
 ## Setup & Configuration
 
@@ -75,7 +91,7 @@ Internal creative production workspace for **Surasa Lanka (Pvt) Ltd**, backed by
   npm run lint
   npm run build
   ```
-- **Run Security, Rules & Phase 02 Engine Tests**:
+- **Run Security, Rules & Phase 02–05 Unit Tests**:
   ```bash
   npm test
   ```

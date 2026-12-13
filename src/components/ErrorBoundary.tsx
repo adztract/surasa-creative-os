@@ -1,5 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 
+import { sanitizeFirestoreErrorMessage } from "../utils/errorSanitizer";
+
 interface ErrorBoundaryProps {
   children: ReactNode;
 }
@@ -16,19 +18,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   };
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    let displayMessage = error.message || "An unexpected workspace error occurred.";
-    try {
-      const parsed = JSON.parse(error.message) as {
-        error?: string;
-        operationType?: string;
-        path?: string;
-      };
-      if (parsed && parsed.error && parsed.operationType) {
-        displayMessage = `Firestore ${parsed.operationType} failed (${parsed.path ?? "unknown path"}): ${parsed.error}`;
-      }
-    } catch {
-      // Plain error message
-    }
+    const displayMessage = sanitizeFirestoreErrorMessage(error, "write");
     return {
       hasError: true,
       message: displayMessage,
@@ -36,7 +26,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error("Surasa Creative OS ErrorBoundary caught:", error, info);
+    console.error("Surasa Creative OS ErrorBoundary caught:", error.name, info.componentStack);
   }
 
   render() {

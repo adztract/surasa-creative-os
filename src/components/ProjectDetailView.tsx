@@ -8,22 +8,36 @@ import {
   CheckSquare,
   Download,
   ExternalLink,
+  Eye,
   Pencil,
   Plus,
   Square,
   Trash2,
+  Upload,
+  X,
 } from "lucide-react";
 import { StaleEditError } from "../firebase";
 import type { TaskFormInput } from "../services/operationsDb";
 import { subscribeToProjectSubcollections } from "../services/workspaceDb";
+import {
+  base64ToSafeBlob,
+  fetchProofFile,
+  triggerSafeProofDownload,
+  type PreparedProofPayload,
+} from "../services/creativeProductionDb";
+import { compressAndValidateImageFile } from "../utils/imageCompressor";
 import {
   PROJECT_STAGES,
   TASK_STATUSES,
   type AssetLink,
   type AuthenticatedSession,
   type ChecklistItem,
+  type CreativeDeliverable,
+  type DeliverableVersion,
+  type ProductionSpec,
   type Project,
   type ProjectStage,
+  type ProofFileRecord,
   type ReviewActionType,
   type ReviewEntry,
   type RosterEntry,
@@ -42,13 +56,19 @@ interface ProjectDetailViewProps {
   project: Project;
   allProjects: Project[];
   projectTasks: WorkspaceTask[];
+  projectDeliverables: CreativeDeliverable[];
+  projectSpecs: ProductionSpec[];
+  projectVersions: DeliverableVersion[];
   roster: RosterEntry[];
   workspaceId: WorkspaceId;
   session: AuthenticatedSession;
   canEdit: boolean;
+  canDeleteProject: boolean;
   externalStaleError?: string;
   onClearExternalStaleError?: () => void;
   onBackToProjects: () => void;
+  onOpenCreativeWork: () => void;
+  onOpenProduction: (projectId: string) => void;
   onEditProject: () => void;
   onDeleteProject: (projectId: string) => Promise<void>;
   onChangeStage: (projectId: string, expectedVersion: number, nextStage: ProjectStage) => Promise<void>;
@@ -57,7 +77,12 @@ interface ProjectDetailViewProps {
   onRemoveChecklistItem: (projectId: string, itemId: string) => Promise<void>;
   onAddAssetLink: (
     projectId: string,
-    input: { label: string; url: string; version: string }
+    input: {
+      label: string;
+      url?: string;
+      version: string;
+      proof?: PreparedProofPayload | null;
+    }
   ) => Promise<void>;
   onRemoveAssetLink: (projectId: string, assetId: string) => Promise<void>;
   onRecordReview: (
@@ -75,13 +100,19 @@ export function ProjectDetailView({
   project,
   allProjects,
   projectTasks,
+  projectDeliverables,
+  projectSpecs,
+  projectVersions,
   roster,
   workspaceId,
   session,
   canEdit,
+  canDeleteProject,
   externalStaleError,
   onClearExternalStaleError,
   onBackToProjects,
+  onOpenCreativeWork,
+  onOpenProduction,
   onEditProject,
   onDeleteProject,
   onChangeStage,
@@ -105,6 +136,56 @@ export function ProjectDetailView({
   const [assetVersion, setAssetVersion] = useState("v1.0");
   const [assetUrl, setAssetUrl] = useState("");
   const [assetError, setAssetError] = useState("");
+  const [preparedAssetProof, setPreparedAssetProof] = useState<PreparedProofPayload | null>(null);
+  const [compressingAsset, setCompressingAsset] = useState(false);
+  const [assetProofPreviewUrl, setAssetProofPreviewUrl] = useState<string | null>(null);
+  const [assetOriginalSize, setAssetOriginalSize] = useState<number | null>(null);
+  const [assetPreviewProof, setAssetPreviewProof] = useState<{
+    record: ProofFileRecord;
+    objectUrl: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (preparedAssetProof) {
+      try {
+        const blob = base64ToSafeBlob(preparedAssetProof.contentBase64, preparedAssetProof.mimeType);
+        const url = URL.createObjectURL(blob);
+        setAssetProofPreviewUrl(url);
+        return () => {
+          URL.revokeObjectURL(url);
+        };
+      } catch {
+        setAssetProofPreviewUrl(null);
+      }
+    } else {
+      setAssetProofPreviewUrl(null);
+    }
+  }, [preparedAssetProof]);
+
+  const handleProcessAssetFile = async (file: File | null) => {
+    if (!file) {
+      setPreparedAssetProof(null);
+      setAssetOriginalSize(null);
+      return;
+    }
+    setAssetError("");
+    setAssetOriginalSize(file.size);
+    setCompressingAsset(true);
+    try {
+      const compressed = await compressAndValidateImageFile(file);
+      setPreparedAssetProof(compressed);
+      if (!assetLabel.trim()) {
+        const cleanName = file.name.replace(/\.[^/.]+$/, "").trim();
+        setAssetLabel(cleanName);
+      }
+    } catch (err) {
+      setAssetError(err instanceof Error ? err.message : "Failed to compress and validate image.");
+      setPreparedAssetProof(null);
+      setAssetOriginalSize(null);
+    } finally {
+      setCompressingAsset(false);
+    }
+  };
 
   const [reviewNote, setReviewNote] = useState("");
   const [reviewError, setReviewError] = useState("");
@@ -118,6 +199,35 @@ export function ProjectDetailView({
 
   const [exportFeedback, setExportFeedback] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (assetPreviewProof?.objectUrl) {
+        URL.revokeObjectURL(assetPreviewProof.objectUrl);
+      }
+    };
+  }, [assetPreviewProof]);
+
+  const handleAssetFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      await handleProcessAssetFile(file);
+    }
+    e.target.value = "";
+  };
+
+  const handleOpenAssetProofPreview = async (proofFileId: string) => {
+    if (!proofFileId) return;
+    setOpErrorMsg("");
+    try {
+      const record = await fetchProofFile(workspaceId, proofFileId);
+      const blob = base64ToSafeBlob(record.contentBase64, record.mimeType);
+      const objectUrl = URL.createObjectURL(blob);
+      setAssetPreviewProof({ record, objectUrl });
+    } catch (err) {
+      setOpErrorMsg(err instanceof Error ? err.message : "Unable to load attached image proof.");
+    }
+  };
 
   useEffect(() => {
     const unsubscribe = subscribeToProjectSubcollections(workspaceId, project.id, {
@@ -211,23 +321,32 @@ export function ProjectDetailView({
 
     const label = assetLabel.trim();
     const version = assetVersion.trim() || "v1.0";
-    const safeUrl = normalizeSafeHttpUrl(assetUrl);
+    const rawUrl = assetUrl.trim();
+    const safeUrl = rawUrl ? normalizeSafeHttpUrl(rawUrl) : null;
 
     if (!label) {
       setAssetError("Enter an asset label before adding.");
       return;
     }
-    if (!safeUrl) {
-      setAssetError("Enter a valid http:// or https:// URL.");
+    if (!preparedAssetProof && !safeUrl) {
+      setAssetError("Enter a valid http:// or https:// URL or upload a local compressed image asset.");
       return;
     }
 
     setActionBusy(true);
     try {
-      await onAddAssetLink(project.id, { label, url: safeUrl, version });
+      await onAddAssetLink(project.id, {
+        label,
+        url: safeUrl ?? "",
+        version,
+        proof: preparedAssetProof,
+      });
       setAssetLabel("");
       setAssetUrl("");
       setAssetVersion("v1.0");
+      setPreparedAssetProof(null);
+      setAssetOriginalSize(null);
+      setAssetProofPreviewUrl(null);
     } catch (err) {
       handleActionError(err, "Unable to add asset link.");
     } finally {
@@ -285,7 +404,7 @@ export function ProjectDetailView({
   };
 
   const handleConfirmDelete = async () => {
-    if (!canEdit || actionBusy) return;
+    if (!canDeleteProject || actionBusy) return;
     setActionBusy(true);
     try {
       await onDeleteProject(project.id);
@@ -360,16 +479,18 @@ export function ProjectDetailView({
             </button>
 
             {canEdit && (
-              <>
-                <button
-                  type="button"
-                  onClick={onEditProject}
-                  className="inline-flex items-center gap-2 rounded-md border border-[#D6D2C9] bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 whitespace-nowrap"
-                >
-                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Edit Project</span>
-                </button>
+              <button
+                type="button"
+                onClick={onEditProject}
+                className="inline-flex items-center gap-2 rounded-md border border-[#D6D2C9] bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 whitespace-nowrap"
+              >
+                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Edit Project</span>
+              </button>
+            )}
 
+            {canDeleteProject && (
+              <>
                 {!confirmDelete ? (
                   <button
                     type="button"
@@ -733,6 +854,64 @@ export function ProjectDetailView({
             )}
           </section>
 
+          {/* Linked Creative Deliverables & Production Preflight Summary */}
+          <section
+            aria-labelledby="linked-creative-heading"
+            className="rounded-lg border border-[#E5E1D8] bg-white p-5 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 id="linked-creative-heading" className="text-sm font-semibold text-slate-900">
+                Creative Deliverables & Print Preflight
+              </h2>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onOpenCreativeWork}
+                  className="text-xs font-medium text-indigo-700 hover:underline"
+                >
+                  Open Creative Work ({projectDeliverables.length})
+                </button>
+                <span className="text-slate-300">·</span>
+                <button
+                  type="button"
+                  onClick={() => onOpenProduction(project.id)}
+                  className="text-xs font-medium text-indigo-700 hover:underline"
+                >
+                  Print & Approvals ({projectVersions.length} versions)
+                </button>
+              </div>
+            </div>
+
+            {projectDeliverables.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                No discipline deliverables attached yet. Use Creative Work to add Graphic Design, Ad, Social, Video, or Event deliverables.
+              </p>
+            ) : (
+              <ul className="divide-y divide-[#EFECE4]">
+                {projectDeliverables.map((deliv) => (
+                  <li key={deliv.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div>
+                      <span className="font-medium text-slate-900">{deliv.title}</span>
+                      <span className="ml-2 text-slate-500">
+                        {deliv.category} · {deliv.ownerName || "Unassigned"}
+                      </span>
+                    </div>
+                    <span className="font-mono text-slate-600">{deliv.status}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {projectSpecs.length > 0 && (
+              <div className="rounded-md border border-[#EFECE4] bg-[#FAF8F5] px-3 py-2 text-xs text-slate-700">
+                <span className="font-semibold">Latest Print Spec: </span>
+                {projectSpecs[0].dimensions || "Dimensions pending"} · Bleed:{" "}
+                {projectSpecs[0].bleed || "none"} · {projectSpecs[0].colorMode} · Label:{" "}
+                {projectSpecs[0].labelCopyStatus}
+              </div>
+            )}
+          </section>
+
           {/* Asset Reference Links */}
           <section
             aria-labelledby="assets-heading"
@@ -754,12 +933,22 @@ export function ProjectDetailView({
                 </li>
               ) : (
                 assetLinks.map((asset) => {
-                  const safeHref = normalizeSafeHttpUrl(asset.url);
+                  const safeHref = asset.proofFileId ? "" : normalizeSafeHttpUrl(asset.url);
                   return (
                     <li key={asset.id} className="flex items-center justify-between gap-3 py-2.5">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
-                          {safeHref ? (
+                          {asset.proofFileId ? (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenAssetProofPreview(asset.proofFileId!)}
+                              className="inline-flex items-center gap-1.5 text-sm font-medium text-indigo-700 hover:underline truncate focus-visible:outline-2 focus-visible:outline-indigo-600"
+                            >
+                              <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span className="truncate">{asset.label}</span>
+                              <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">Image Proof</span>
+                            </button>
+                          ) : safeHref ? (
                             <a
                               href={safeHref}
                               target="_blank"
@@ -779,7 +968,7 @@ export function ProjectDetailView({
                           </span>
                         </div>
                         <p className="mt-0.5 truncate font-mono text-xs text-slate-400">
-                          {asset.url}
+                          {asset.proofFileId ? `Compressed Image Proof (${asset.mimeType || "image"})` : asset.url}
                         </p>
                       </div>
                       {canEdit && (
@@ -836,25 +1025,119 @@ export function ProjectDetailView({
                     />
                   </div>
                 </div>
-                <div className="flex gap-2">
-                  <label htmlFor="asset-url-input" className="sr-only">
-                    Asset URL (https://)
-                  </label>
-                  <input
-                    id="asset-url-input"
-                    type="url"
-                    value={assetUrl}
-                    onChange={(e) => setAssetUrl(e.target.value)}
-                    placeholder="https://..."
-                    className="flex-1 rounded-md border border-[#D6D2C9] bg-[#FAF8F5] px-3 py-2 font-mono text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-600"
-                  />
+
+                <div
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Drag and drop or paste asset image here"
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                  }}
+                  onDrop={async (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const file = e.dataTransfer.files?.[0];
+                    if (file) await handleProcessAssetFile(file);
+                  }}
+                  onPaste={async (e) => {
+                    const file = Array.from(e.clipboardData.files).find((f) => f.type.startsWith("image/"));
+                    if (file) await handleProcessAssetFile(file);
+                  }}
+                  className="rounded-md border-2 border-dashed border-[#D6D2C9] bg-[#FAF8F5] p-3 text-center focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="block text-xs font-medium text-slate-700">
+                      Local Image Asset (Drop, Paste, or Choose PNG, JPEG, WEBP · Max 1 MiB)
+                    </span>
+                    {preparedAssetProof && (
+                      <div className="flex items-center gap-2">
+                        <label
+                          htmlFor="asset-file-replace"
+                          className="cursor-pointer text-xs font-medium text-indigo-700 hover:underline"
+                        >
+                          Replace
+                          <input
+                            id="asset-file-replace"
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            onChange={handleAssetFileSelect}
+                            disabled={compressingAsset}
+                            className="sr-only"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => handleProcessAssetFile(null)}
+                          className="text-xs font-medium text-red-600 hover:underline"
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {preparedAssetProof ? (
+                    <div className="mt-2.5 space-y-2">
+                      {assetProofPreviewUrl && (
+                        <div className="flex justify-center bg-slate-950/5 p-2 rounded">
+                          <img
+                            src={assetProofPreviewUrl}
+                            alt={preparedAssetProof.fileName}
+                            className="max-h-32 rounded object-contain shadow-xs"
+                            referrerPolicy="no-referrer"
+                          />
+                        </div>
+                      )}
+                      <div className="text-left font-mono text-[11px] text-emerald-800 space-y-0.5">
+                        <p>File: {preparedAssetProof.fileName} ({preparedAssetProof.mimeType})</p>
+                        {assetOriginalSize && (
+                          <p className="text-slate-500">
+                            Original: {Math.round(assetOriginalSize / 1024)} KB → Stored: {Math.ceil(preparedAssetProof.sizeBytes / 1024)} KB
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="mt-1 text-xs text-slate-500">
+                      Drop image here, press Ctrl+V to paste, or browse below.
+                    </div>
+                  )}
+
+                  {!preparedAssetProof && (
+                    <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center">
+                      <input
+                        id="asset-url-input"
+                        type="url"
+                        value={assetUrl}
+                        onChange={(e) => setAssetUrl(e.target.value)}
+                        placeholder="Or enter https:// URL..."
+                        className="flex-1 rounded-md border border-[#D6D2C9] bg-white px-3 py-1.5 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
+                      />
+                      <label className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-[#D6D2C9] bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap">
+                        <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{compressingAsset ? "Compressing..." : "Choose Image"}</span>
+                        <input
+                          id="asset-file-input"
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          onChange={handleAssetFileSelect}
+                          disabled={compressingAsset}
+                          className="sr-only"
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex justify-end pt-1">
                   <button
                     type="submit"
-                    disabled={actionBusy}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-[#D6D2C9] bg-white px-3.5 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 whitespace-nowrap"
+                    disabled={actionBusy || compressingAsset}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-[#D6D2C9] bg-white px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 whitespace-nowrap"
                   >
                     <Plus className="h-4 w-4" aria-hidden="true" />
-                    <span>Add Link</span>
+                    <span>Add Asset Link</span>
                   </button>
                 </div>
               </form>
@@ -1008,6 +1291,55 @@ export function ProjectDetailView({
           }
         }}
       />
+
+      {assetPreviewProof && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+          <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-xl bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-4">
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">
+                  {assetPreviewProof.record.fileName}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {assetPreviewProof.record.mimeType} · {Math.round(assetPreviewProof.record.sizeBytes / 1024)} KB · Uploaded by {assetPreviewProof.record.uploadedByName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAssetPreviewProof(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="mt-4 flex justify-center bg-slate-950/5 p-4 rounded-lg">
+              <img
+                src={assetPreviewProof.objectUrl}
+                alt={assetPreviewProof.record.fileName}
+                className="max-h-[60vh] max-w-full rounded object-contain shadow-md"
+                referrerPolicy="no-referrer"
+              />
+            </div>
+            <div className="mt-6 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => triggerSafeProofDownload(assetPreviewProof.record)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+                Download Image
+              </button>
+              <button
+                type="button"
+                onClick={() => setAssetPreviewProof(null)}
+                className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

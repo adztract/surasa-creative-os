@@ -328,6 +328,16 @@
           "minLength": 1,
           "maxLength": 120
         },
+        "proofFileId": {
+          "type": "string",
+          "description": "Optional private small proof reference ID in proofFiles subcollection.",
+          "maxLength": 128
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "MIME type of the local compressed image proof.",
+          "maxLength": 60
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -652,13 +662,19 @@
             "project_created",
             "project_updated",
             "project_stage_changed",
-            "review_recorded"
+            "project_deleted",
+            "review_recorded",
+            "deliverable_created",
+            "deliverable_updated",
+            "production_spec_updated",
+            "version_submitted",
+            "version_review_recorded"
           ],
           "description": "Structured workspace event type."
         },
         "entityType": {
           "type": "string",
-          "enum": ["task", "project", "inbox"],
+          "enum": ["task", "project", "inbox", "deliverable", "production_spec", "version"],
           "description": "Target entity type."
         },
         "entityId": {
@@ -818,6 +834,167 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CreativeDeliverable": {
+      "title": "CreativeDeliverable",
+      "description": "Project-linked creative deliverable across Graphic Design, Advertising & Promotions, Social & Paid Media, Video, and Events.",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Linked project ID." },
+        "projectName": { "type": "string", "minLength": 1, "maxLength": 160, "description": "Cached project display name." },
+        "category": {
+          "type": "string",
+          "enum": ["Graphic Design", "Advertising & Promotions", "Social & Paid Media", "Video", "Events"],
+          "description": "Creative discipline."
+        },
+        "workflowPreset": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Reusable workflow template identifier." },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160, "description": "Deliverable title." },
+        "brief": { "type": "string", "maxLength": 12000, "description": "Category-specific brief content." },
+        "ownerEmail": { "type": "string", "maxLength": 254, "description": "Assigned owner email or empty string." },
+        "ownerName": { "type": "string", "maxLength": 120, "description": "Assigned owner display name or empty string." },
+        "targetDate": { "type": "string", "maxLength": 10, "description": "Target due date YYYY-MM-DD or empty string." },
+        "milestoneDate": { "type": "string", "maxLength": 10, "description": "Planned milestone date YYYY-MM-DD or empty string." },
+        "priority": { "type": "string", "enum": ["High", "Medium", "Low"], "description": "Deliverable priority." },
+        "status": {
+          "type": "string",
+          "enum": ["Briefing", "In Production", "Ready for Review", "Changes Requested", "Approved", "Archived"],
+          "description": "Deliverable production status."
+        },
+        "version": { "type": "integer", "description": "Optimistic concurrency version starting at 1." },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Immutable creator UID." },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120, "description": "Immutable creator name." },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Last editor UID." },
+        "updatedByName": { "type": "string", "minLength": 1, "maxLength": 120, "description": "Last editor name." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Immutable server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": [
+        "projectId", "projectName", "category", "workflowPreset", "title", "brief",
+        "ownerEmail", "ownerName", "targetDate", "milestoneDate", "priority", "status",
+        "version", "createdByUid", "createdByName", "updatedByUid", "updatedByName",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "ProductionSpec": {
+      "title": "ProductionSpec",
+      "description": "Packaging & Print preflight and mechanical specification linked to a project and optional deliverable.",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Linked project ID." },
+        "projectName": { "type": "string", "minLength": 1, "maxLength": 160, "description": "Cached project display name." },
+        "deliverableId": { "type": "string", "maxLength": 128, "description": "Optional linked CreativeDeliverable ID or empty string." },
+        "deliverableTitle": { "type": "string", "maxLength": 160, "description": "Optional linked deliverable title or empty string." },
+        "dimensions": { "type": "string", "maxLength": 160, "description": "Trim/die-line physical dimensions." },
+        "bleed": { "type": "string", "maxLength": 80, "description": "Bleed margin specification (e.g. 3 mm all sides)." },
+        "colorMode": {
+          "type": "string",
+          "enum": ["CMYK", "CMYK + Spot", "Spot / Pantone", "RGB"],
+          "description": "Print/output color mode."
+        },
+        "substrateFinish": { "type": "string", "maxLength": 240, "description": "Paper stock, foil/film substrate, and finishing notes." },
+        "vendorNotes": { "type": "string", "maxLength": 4000, "description": "Print house / packaging vendor instructions." },
+        "labelCopyStatus": {
+          "type": "string",
+          "enum": ["Placeholder Only", "Approved Copy Attached", "N/A (Non-Food)"],
+          "description": "Status of approved food-label regulatory/ingredient copy."
+        },
+        "labelPlaceholdersNote": { "type": "string", "maxLength": 2000, "description": "Notes confirming approved food-label placeholders pending QA." },
+        "bleedVerified": { "type": "boolean", "description": "Preflight check: bleed and safety zone verified." },
+        "cmykVerified": { "type": "boolean", "description": "Preflight check: print color profile verified." },
+        "fontsOutlined": { "type": "boolean", "description": "Preflight check: fonts outlined or embedded." },
+        "barcodeQuietZone": { "type": "boolean", "description": "Preflight check: barcode/QR quiet zone verified." },
+        "foodLabelPlaceholdersOnly": { "type": "boolean", "description": "Preflight check: factual food-label fields remain placeholders until QA approval." },
+        "version": { "type": "integer", "description": "Optimistic concurrency version starting at 1." },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Immutable creator UID." },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120, "description": "Immutable creator name." },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Last editor UID." },
+        "updatedByName": { "type": "string", "minLength": 1, "maxLength": 120, "description": "Last editor name." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Immutable server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": [
+        "projectId", "projectName", "deliverableId", "deliverableTitle", "dimensions", "bleed",
+        "colorMode", "substrateFinish", "vendorNotes", "labelCopyStatus", "labelPlaceholdersNote",
+        "bleedVerified", "cmykVerified", "fontsOutlined", "barcodeQuietZone", "foodLabelPlaceholdersOnly",
+        "version", "createdByUid", "createdByName", "updatedByUid", "updatedByName",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "DeliverableVersion": {
+      "title": "DeliverableVersion",
+      "description": "Immutable file/proof version submitted to the internal Approval Queue.",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Linked project ID." },
+        "projectName": { "type": "string", "minLength": 1, "maxLength": 160, "description": "Cached project name." },
+        "deliverableId": { "type": "string", "maxLength": 128, "description": "Optional linked deliverable ID." },
+        "deliverableTitle": { "type": "string", "minLength": 1, "maxLength": 160, "description": "Deliverable or artwork package title." },
+        "specId": { "type": "string", "maxLength": 128, "description": "Optional linked production spec ID." },
+        "versionTag": { "type": "string", "minLength": 1, "maxLength": 40, "description": "Immutable version label (e.g. v1.0)." },
+        "sourceKind": { "type": "string", "enum": ["https_link", "firestore_proof", "both"], "description": "Submission source type." },
+        "externalUrl": { "type": "string", "maxLength": 1000, "description": "Validated http(s) asset link or empty string." },
+        "proofFileId": { "type": "string", "maxLength": 128, "description": "Optional bounded proof file document ID." },
+        "proofFileName": { "type": "string", "maxLength": 180, "description": "Sanitized original filename." },
+        "proofMimeType": { "type": "string", "maxLength": 64, "description": "Allowed proof MIME type or empty string." },
+        "proofSizeBytes": { "type": "integer", "description": "Proof size in bytes (0..307200)." },
+        "submissionNote": { "type": "string", "maxLength": 2000, "description": "Immutable submission notes." },
+        "specSummarySnapshot": { "type": "string", "maxLength": 600, "description": "Snapshot of dimensions/bleed/color mode at submission time." },
+        "submittedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Verified submitter UID." },
+        "submittedByName": { "type": "string", "minLength": 1, "maxLength": 120, "description": "Submitter display name." },
+        "submittedByEmail": { "type": "string", "format": "email", "minLength": 5, "maxLength": 254, "description": "Verified submitter email." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Immutable server submission timestamp." }
+      },
+      "required": [
+        "projectId", "projectName", "deliverableId", "deliverableTitle", "specId",
+        "versionTag", "sourceKind", "externalUrl", "proofFileId", "proofFileName",
+        "proofMimeType", "proofSizeBytes", "submissionNote", "specSummarySnapshot",
+        "submittedByUid", "submittedByName", "submittedByEmail", "createdAt"
+      ]
+    },
+    "VersionReview": {
+      "title": "VersionReview",
+      "description": "Immutable approval or change-request decision recorded against a specific DeliverableVersion.",
+      "type": "object",
+      "properties": {
+        "versionId": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Reviewed DeliverableVersion ID." },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Linked project ID." },
+        "deliverableId": { "type": "string", "maxLength": 128, "description": "Optional linked deliverable ID." },
+        "versionTag": { "type": "string", "minLength": 1, "maxLength": 40, "description": "Reviewed version tag snapshot." },
+        "decision": { "type": "string", "enum": ["Approve", "Request Changes"], "description": "Immutable review decision." },
+        "note": { "type": "string", "maxLength": 4000, "description": "Reviewer feedback or sign-off notes." },
+        "reviewerUid": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Verified reviewer UID." },
+        "reviewerName": { "type": "string", "minLength": 1, "maxLength": 120, "description": "Verified reviewer display name." },
+        "reviewerEmail": { "type": "string", "format": "email", "minLength": 5, "maxLength": 254, "description": "Verified reviewer Google email." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Immutable server timestamp of the review." }
+      },
+      "required": [
+        "versionId", "projectId", "deliverableId", "versionTag", "decision",
+        "note", "reviewerUid", "reviewerName", "reviewerEmail", "createdAt"
+      ]
+    },
+    "ProofFile": {
+      "title": "ProofFile",
+      "description": "Private, size-bounded (<= 300 KB) image or PDF proof stored in Firestore when dedicated Cloud Storage rules are unavailable.",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Linked project ID." },
+        "deliverableId": { "type": "string", "maxLength": 128, "description": "Optional linked deliverable ID." },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 180, "description": "Sanitized filename." },
+        "mimeType": {
+          "type": "string",
+          "enum": ["image/png", "image/jpeg", "image/webp", "application/pdf"],
+          "description": "Strict non-script proof MIME allowlist."
+        },
+        "sizeBytes": { "type": "integer", "description": "Exact decoded byte size (1..307200)." },
+        "contentBase64": { "type": "string", "minLength": 4, "maxLength": 420000, "description": "Base64-encoded binary proof payload bounded under 420,000 characters." },
+        "uploadedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Verified uploader UID." },
+        "uploadedByName": { "type": "string", "minLength": 1, "maxLength": 120, "description": "Uploader display name." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Immutable server timestamp." }
+      },
+      "required": [
+        "projectId", "deliverableId", "fileName", "mimeType", "sizeBytes",
+        "contentBase64", "uploadedByUid", "uploadedByName", "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -864,6 +1041,26 @@
     "/workspaces/{workspaceId}/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/WorkspaceNotification" },
       "description": "Recipient-private in-app notifications for assignments and app-open due/overdue reminders."
+    },
+    "/workspaces/{workspaceId}/creativeDeliverables/{deliverableId}": {
+      "schema": { "$ref": "#/entities/CreativeDeliverable" },
+      "description": "Project-linked creative deliverables and category briefs."
+    },
+    "/workspaces/{workspaceId}/productionSpecs/{specId}": {
+      "schema": { "$ref": "#/entities/ProductionSpec" },
+      "description": "Packaging & print mechanical specifications and preflight check states."
+    },
+    "/workspaces/{workspaceId}/deliverableVersions/{versionId}": {
+      "schema": { "$ref": "#/entities/DeliverableVersion" },
+      "description": "Immutable deliverable proof/link version snapshots."
+    },
+    "/workspaces/{workspaceId}/versionReviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/VersionReview" },
+      "description": "Immutable approval and change-request history per deliverable version."
+    },
+    "/workspaces/{workspaceId}/proofFiles/{proofId}": {
+      "schema": { "$ref": "#/entities/ProofFile" },
+      "description": "Private, size-bounded (<= 300 KB) PNG/JPEG/WEBP/PDF proof payloads."
     }
   }
 }
