@@ -31,6 +31,7 @@ import { PriorityLabel, formatTimestamp } from "./StageText";
 
 interface InboxViewProps {
   requests: InboxRequest[];
+  requester?: { uid: string; displayName: string };
   canEdit: boolean;
   loading: boolean;
   onCreateRequest: (input: InboxRequestInput) => Promise<void>;
@@ -58,6 +59,7 @@ const TRIAGE_STATUS_COLORS: Record<InboxTriageStatus, string> = {
 
 export function InboxView({
   requests,
+  requester,
   canEdit,
   loading,
   onCreateRequest,
@@ -65,6 +67,7 @@ export function InboxView({
   onConvertRequestToProject,
   onOpenProject,
 }: InboxViewProps) {
+  const [myRequestsOnly, setMyRequestsOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<InboxTriageStatus | "All">("All");
   const [priorityFilter, setPriorityFilter] = useState<Priority | "All">("All");
@@ -104,6 +107,7 @@ export function InboxView({
   const filteredRequests = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return requests.filter((req) => {
+      if (myRequestsOnly && req.createdByUid !== requester?.uid) return false;
       if (statusFilter !== "All" && req.triageStatus !== statusFilter) return false;
       if (priorityFilter !== "All" && req.priority !== priorityFilter) return false;
       if (q) {
@@ -112,15 +116,15 @@ export function InboxView({
       }
       return true;
     });
-  }, [requests, statusFilter, priorityFilter, searchQuery]);
+  }, [requests, statusFilter, priorityFilter, searchQuery, myRequestsOnly, requester?.uid]);
 
   const openCreateModal = () => {
     setEditingRequest(null);
     setTitle("");
-    setRequesterName("");
-    setCampaignBrand("");
+    setRequesterName(requester?.displayName.trim().slice(0, 120) || "Workspace member");
+    setCampaignBrand("Surasa");
     setDeliverableType("Packaging");
-    setRequestedDueDate(getColomboTodayDateStr());
+    setRequestedDueDate("");
     setPriority("Medium");
     setTriageStatus("New");
     setTriageNote("");
@@ -166,6 +170,11 @@ export function InboxView({
         await onUpdateRequest(editingRequest.id, editingRequest.version, payload);
       } else {
         await onCreateRequest(payload);
+        setSearchQuery("");
+        setStatusFilter("All");
+        setPriorityFilter("All");
+        setMyRequestsOnly(Boolean(requester));
+        setNotice({ message: "Request sent. You can track it here." });
       }
       setFormOpen(false);
     } catch (err) {
@@ -267,7 +276,7 @@ export function InboxView({
       <div className="flex flex-col gap-4 border-b border-[#E5E1D8] pb-6 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-medium text-slate-500">
-            Internal Request Triage & Idempotent Project Conversion
+            Send a request and track its progress
           </p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">
             Work Inbox
@@ -280,10 +289,21 @@ export function InboxView({
             className="inline-flex items-center gap-2 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 whitespace-nowrap self-start sm:self-auto"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
-            <span>New Request</span>
+            <span>Request work</span>
           </button>
         )}
       </div>
+
+      {requester && (
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Request view">
+          <button type="button" aria-pressed={!myRequestsOnly}
+            className={`rounded-lg px-3 py-2 text-sm font-medium ${!myRequestsOnly ? "bg-indigo-600 text-white" : "border border-slate-200 bg-white"}`}
+            onClick={() => setMyRequestsOnly(false)}>All requests</button>
+          <button type="button" aria-pressed={myRequestsOnly}
+            className={`rounded-lg px-3 py-2 text-sm font-medium ${myRequestsOnly ? "bg-indigo-600 text-white" : "border border-slate-200 bg-white"}`}
+            onClick={() => setMyRequestsOnly(true)}>My requests</button>
+        </div>
+      )}
 
       {notice && (
         <div
@@ -535,10 +555,10 @@ export function InboxView({
           aria-modal="true"
           aria-labelledby="inbox-form-title"
         >
-          <div className="w-full max-w-lg rounded-lg border border-[#E5E1D8] bg-white shadow-xl">
+          <div className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-lg border border-[#E5E1D8] bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-[#EFECE4] px-5 py-4">
               <h2 id="inbox-form-title" className="text-base font-semibold text-slate-900">
-                {editingRequest ? "Edit & Triage Request" : "New Internal Work Request"}
+                {editingRequest ? "Edit request" : "Request work"}
               </h2>
               <button
                 type="button"
@@ -559,7 +579,7 @@ export function InboxView({
 
               <div>
                 <label htmlFor="req-title" className="block text-xs font-medium text-slate-700">
-                  Request Title <span className="text-red-600">*</span>
+                  What do you need? <span className="text-red-600">*</span>
                 </label>
                 <input
                   id="req-title"
@@ -567,11 +587,43 @@ export function InboxView({
                   required
                   maxLength={160}
                   value={title}
+                  placeholder="e.g. Ice Coffee label"
                   onChange={(e) => setTitle(e.target.value)}
                   className="mt-1 w-full rounded-md border border-[#D6D2C9] bg-[#FAF8F5] px-3 py-2 text-sm text-slate-900"
                 />
               </div>
 
+              <div>
+                <label htmlFor="req-summary" className="block text-xs font-medium text-slate-700">
+                  What should the designer know?
+                </label>
+                <textarea
+                  id="req-summary"
+                  rows={4}
+                  maxLength={20000}
+                  placeholder="Describe the work and add any reference links."
+                  value={summary}
+                  onChange={(e) => setSummary(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-[#D6D2C9] bg-[#FAF8F5] px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+
+                <div>
+                  <label htmlFor="req-due" className="block text-xs font-medium text-slate-700">
+                    When do you need it?
+                  </label>
+                  <input
+                    id="req-due"
+                    type="date"
+                    required
+                    value={requestedDueDate}
+                    onChange={(e) => setRequestedDueDate(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-[#D6D2C9] bg-[#FAF8F5] px-2.5 py-2 font-mono text-sm text-slate-900"
+                  />
+                </div>
+              <details open={editingRequest ? true : undefined} className="rounded-lg border border-slate-200 p-3">
+                <summary className="cursor-pointer text-sm font-semibold">More details</summary>
+                <div className="mt-3 space-y-3">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label htmlFor="req-brand" className="block text-xs font-medium text-slate-700">
@@ -587,6 +639,7 @@ export function InboxView({
                     className="mt-1 w-full rounded-md border border-[#D6D2C9] bg-[#FAF8F5] px-3 py-2 text-sm text-slate-900"
                   />
                 </div>
+                {editingRequest && (
                 <div>
                   <label htmlFor="req-requester" className="block text-xs font-medium text-slate-700">
                     Requester Name <span className="text-red-600">*</span>
@@ -601,9 +654,10 @@ export function InboxView({
                     className="mt-1 w-full rounded-md border border-[#D6D2C9] bg-[#FAF8F5] px-3 py-2 text-sm text-slate-900"
                   />
                 </div>
+                )}
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label htmlFor="req-type" className="block text-xs font-medium text-slate-700">
                     Deliverable
@@ -638,21 +692,11 @@ export function InboxView({
                     ))}
                   </select>
                 </div>
-                <div>
-                  <label htmlFor="req-due" className="block text-xs font-medium text-slate-700">
-                    Target Due Date
-                  </label>
-                  <input
-                    id="req-due"
-                    type="date"
-                    required
-                    value={requestedDueDate}
-                    onChange={(e) => setRequestedDueDate(e.target.value)}
-                    className="mt-1 w-full rounded-md border border-[#D6D2C9] bg-[#FAF8F5] px-2.5 py-2 font-mono text-sm text-slate-900"
-                  />
-                </div>
+
               </div>
 
+                </div>
+              </details>
               {editingRequest && (
                 <div>
                   <label htmlFor="req-triage" className="block text-xs font-medium text-slate-700">
@@ -673,19 +717,7 @@ export function InboxView({
                 </div>
               )}
 
-              <div>
-                <label htmlFor="req-summary" className="block text-xs font-medium text-slate-700">
-                  Request Scope / Context
-                </label>
-                <textarea
-                  id="req-summary"
-                  rows={3}
-                  value={summary}
-                  onChange={(e) => setSummary(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-[#D6D2C9] bg-[#FAF8F5] px-3 py-2 text-sm text-slate-900"
-                />
-              </div>
-
+              {editingRequest && (
               <div>
                 <label htmlFor="req-note" className="block text-xs font-medium text-slate-700">
                   Triage Note
@@ -701,6 +733,8 @@ export function InboxView({
                 />
               </div>
 
+              )}
+
               <div className="flex items-center justify-end gap-2.5 border-t border-[#EFECE4] pt-4">
                 <button
                   type="button"
@@ -714,7 +748,7 @@ export function InboxView({
                   disabled={formBusy}
                   className="rounded-md bg-indigo-600 px-4 py-2 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
                 >
-                  {formBusy ? "Saving..." : editingRequest ? "Save Request" : "Submit Request"}
+                  {formBusy ? "Saving..." : editingRequest ? "Save request" : "Send request"}
                 </button>
               </div>
             </form>

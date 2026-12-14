@@ -68,7 +68,7 @@ interface ProjectDetailViewProps {
   onClearExternalStaleError?: () => void;
   onBackToProjects: () => void;
   onOpenCreativeWork: () => void;
-  onOpenProduction: (projectId: string) => void;
+  onOpenProduction: (projectId: string, mode?: "review" | "submit" | "tools") => void;
   onEditProject: () => void;
   onDeleteProject: (projectId: string) => Promise<void>;
   onChangeStage: (projectId: string, expectedVersion: number, nextStage: ProjectStage) => Promise<void>;
@@ -583,6 +583,29 @@ export function ProjectDetailView({
         </div>
       </div>
 
+      <section aria-label="Artwork approvals" className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white px-5 py-4">
+        <div>
+          <h2 className="text-base font-semibold text-slate-900">Artwork approvals</h2>
+          <p className="mt-1 text-sm text-slate-600">
+            {projectVersions.length ? `${projectVersions.length} submitted ${projectVersions.length === 1 ? "version" : "versions"}` : "No artwork submitted for review yet."}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {projectVersions.length > 0 && (
+            <button type="button" onClick={() => onOpenProduction(project.id, "review")}
+              className="inline-flex items-center gap-2 rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800">
+              <Eye className="h-4 w-4" aria-hidden="true" /> Review artwork
+            </button>
+          )}
+          {canEdit && (
+            <button type="button" onClick={() => onOpenProduction(project.id, "submit")}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-50">
+              <Upload className="h-4 w-4" aria-hidden="true" /> Submit work
+            </button>
+          )}
+        </div>
+      </section>
+
       {/* Main Two-Column Content */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left Column: Brief, Checklist, Asset Links */}
@@ -607,22 +630,24 @@ export function ProjectDetailView({
             className="rounded-lg border border-[#E5E1D8] bg-white p-5"
           >
             <div className="flex items-center justify-between">
-              <h2 id="checklist-heading" className="text-sm font-semibold text-slate-900">
-                Deliverable & Preflight Checklist
+              <h2 id="checklist-heading" className="text-lg font-semibold text-slate-900">
+                Project checklist
               </h2>
-              <span className="font-mono text-xs tabular-nums text-slate-600">
-                {completedCount} / {checklist.length} done
+              <span className="rounded-full bg-indigo-100 px-2.5 py-1 text-xs font-semibold tabular-nums text-indigo-900">
+                {completedCount} of {checklist.length} done
               </span>
             </div>
 
-            <ul className="mt-4 divide-y divide-[#EFECE4]">
+            <progress className="mt-3 h-2 w-full" aria-label="Checklist completion"
+              value={completedCount} max={Math.max(checklist.length, 1)} />
+            <ul className="mt-4 space-y-2">
               {checklist.length === 0 ? (
                 <li className="py-4 text-xs text-slate-500">
                   No checklist steps added yet.
                 </li>
               ) : (
                 checklist.map((item) => (
-                  <li key={item.id} className="flex items-start justify-between gap-3 py-2.5">
+                  <li key={item.id} className={`flex items-start justify-between gap-3 rounded-lg border px-3 py-2.5 ${item.completed ? "border-emerald-200 bg-emerald-50" : "border-slate-200 bg-slate-50"}`}>
                     <label
                       className={`flex flex-1 items-start gap-3 text-sm ${
                         canEdit ? "cursor-pointer" : "cursor-default"
@@ -636,10 +661,11 @@ export function ProjectDetailView({
                         className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600 disabled:opacity-70"
                       />
                       <span
-                        className={item.completed ? "text-slate-400 line-through" : "text-slate-800"}
+                        className={item.completed ? "text-emerald-900" : "font-medium text-slate-900"}
                       >
                         {item.label}
                       </span>
+                      {item.completed && <span className="ml-auto shrink-0 text-xs font-semibold text-emerald-800">Done</span>}
                     </label>
                     {canEdit && (
                       <button

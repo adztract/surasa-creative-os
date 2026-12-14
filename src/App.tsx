@@ -158,6 +158,7 @@ export default function App() {
   const [productionContext, setProductionContext] = useState<{
     projectId: string | null;
     deliverableId: string | null;
+    mode?: "review" | "submit" | "tools";
   }>({ projectId: null, deliverableId: null });
   const [externalStaleError, setExternalStaleError] = useState("");
 
@@ -627,9 +628,7 @@ export default function App() {
     if (view !== "tasks") {
       setFocusedTaskId(null);
     }
-    if (view !== "production") {
-      setProductionContext({ projectId: null, deliverableId: null });
-    }
+    setProductionContext({ projectId: null, deliverableId: null });
   };
 
   const handleSwitchWorkspace = (nextWs: WorkspaceId) => {
@@ -653,10 +652,11 @@ export default function App() {
     setActiveView("tasks");
   };
 
-  const handleOpenProductionForProject = (projectId: string, deliverableId?: string) => {
+  const handleOpenProductionForProject = (projectId: string, deliverableId?: string, mode: "review" | "submit" | "tools" = "tools") => {
     setProductionContext({
       projectId,
       deliverableId: deliverableId ?? null,
+      mode,
     });
     setActiveView("production");
   };
@@ -1054,6 +1054,7 @@ export default function App() {
               {activeView === "inbox" && (
                 <InboxView
                   requests={inboxRequests}
+                  requester={{ uid: session.uid, displayName: session.displayName }}
                   canEdit={canEdit}
                   loading={inboxLoading}
                   onCreateRequest={handleCreateInboxRequest}
@@ -1110,6 +1111,8 @@ export default function App() {
 
               {activeView === "production" && (
                 <ProductionApprovalView
+                  key={`${workspaceId}-${productionContext.projectId}-${productionContext.deliverableId}-${productionContext.mode}`}
+                  initialMode={productionContext.mode}
                   workspaceId={workspaceId}
                   projects={projects}
                   deliverables={creativeDeliverables}
@@ -1150,7 +1153,7 @@ export default function App() {
                   onClearExternalStaleError={() => setExternalStaleError("")}
                   onBackToProjects={() => handleNavigate("projects")}
                   onOpenCreativeWork={() => handleNavigate("creative_work")}
-                  onOpenProduction={(projId) => handleOpenProductionForProject(projId)}
+                  onOpenProduction={(projId, mode) => handleOpenProductionForProject(projId, undefined, mode)}
                   onEditProject={() => handleOpenEditModal(selectedProject)}
                   onDeleteProject={handleDeleteProject}
                   onChangeStage={handleChangeStage}

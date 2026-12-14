@@ -93,7 +93,7 @@ test("Phase 04 #19: assetLinks supports dual schema (legacy HTTPS 6-key and type
   assert.match(rules, /data\.url\s*==\s*'https:\/\/surasa\.local\/proof'/);
   assert.match(rules, /existsAfter\(\/databases\/\$\(database\)\/documents\/workspaces\/\$\(workspaceId\)\/proofFiles\/\$\(data\.proofFileId\)\)/);
   assert.match(rules, /getAfter\(\/databases\/\$\(database\)\/documents\/workspaces\/\$\(workspaceId\)\/proofFiles\/\$\(data\.proofFileId\)\)\.data\.projectId\s*==\s*projectId/);
-  assert.match(rules, /getAfter\(\/databases\/\$\(database\)\/documents\/workspaces\/\$\(workspaceId\)\/proofFiles\/\$\(data\.proofFileId\)\)\.data\.mimeType\s+in\s+\['image\/png',\s*'image\/jpeg',\s*'image\/webp'\]/);
+  assert.match(rules, /getAfter\(\/databases\/\$\(database\)\/documents\/workspaces\/\$\(workspaceId\)\/proofFiles\/\$\(data\.proofFileId\)\)\.data\.mimeType\s*==\s*data\.mimeType/);
 
   // Owner cascade project deletion rules intact
   assert.match(rules, /allow\s+delete:\s*if\s+isVerifiedUser\(\)\s*&&\s*isValidWorkspaceId\(workspaceId\)\s*&&\s*isValidId\(projectId\)\s*&&\s*isWorkspaceOwner\(\);/);

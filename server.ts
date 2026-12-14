@@ -15,19 +15,127 @@ import {
   type FirebaseAppletConfig,
   type VerifiedIdentity,
   type VerifyIdTokenFn,
-} from "./server/authGuard.js";
+} from "./server/authGuard.ts";
 import {
   PHASE05_RESPONSE_SCHEMA,
   STRUCTURED_PHASE05_OUTPUT_TYPES,
   buildAiSystemInstruction,
   buildAiUserPrompt,
   validateAiRequestPayload,
-} from "./server/aiContract.js";
+} from "./server/aiContract.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
+
+const OPENAI_STRUCTURED_FORMAT = {
+  type: "json_schema",
+  name: "surasa_creative_output",
+  strict: true,
+  schema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["summaryMarkdown", "proposedTasks", "qaFindings"],
+    properties: {
+      summaryMarkdown: { type: "string" },
+      proposedTasks: {
+        type: "array",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["title", "description", "priority", "dueDateOffsetDays"],
+          properties: {
+            title: { type: "string" },
+            description: { type: "string" },
+            priority: { type: "string", enum: ["High", "Medium", "Low"] },
+            dueDateOffsetDays: { type: "integer" },
+          },
+        },
+      },
+      qaFindings: {
+        type: "array",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["severity", "check", "detail"],
+          properties: {
+            severity: { type: "string", enum: ["warning", "info", "pass"] },
+            check: { type: "string" },
+            detail: { type: "string" },
+          },
+        },
+      },
+    },
+  },
+};
+
+class OpenAiRequestError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function generateOpenAiText(input: {
+  apiKey: string;
+  instructions: string;
+  prompt: string;
+  structured: boolean;
+}): Promise<string> {
+  const response = await fetch("https://api.openai.com/v1/responses", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${input.apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: process.env.OPENAI_MODEL?.trim() || "gpt-6.1-terra",
+      instructions: input.instructions,
+      input: input.prompt,
+      store: false,
+      max_output_tokens: 4200,
+      ...(input.structured ? { text: { format: OPENAI_STRUCTURED_FORMAT } } : {}),
+    }),
+    signal: AbortSignal.timeout(60_000),
+  });
+
+  if (!response.ok) {
+    if (response.status === 401 || response.status === 403) {
+      throw new OpenAiRequestError(403, "OpenAI access was denied. Check the server key and project permissions.");
+    }
+    if (response.status === 429) {
+      const details = await response.json().catch(() => null) as
+        { error?: { code?: string; type?: string } } | null;
+      const code = details?.error?.code;
+      if (code === "insufficient_quota" || code === "billing_hard_limit_reached" || details?.error?.type === "insufficient_quota") {
+        throw new OpenAiRequestError(429, "The OpenAI project has insufficient API quota. Check available API credits and the organization billing limit in OpenAI Platform.");
+      }
+      if (code === "rate_limit_exceeded" || details?.error?.type === "rate_limit_exceeded") {
+        throw new OpenAiRequestError(429, "OpenAI request or token rate limit reached. Wait before retrying, or check the model limits in OpenAI Platform.");
+      }
+      throw new OpenAiRequestError(429, "OpenAI returned HTTP 429. Check your OpenAI project usage and rate limits before retrying.");
+    }
+    if (response.status === 404) {
+      throw new OpenAiRequestError(502, "The configured OpenAI model is unavailable to this API project.");
+    }
+    throw new OpenAiRequestError(502, "OpenAI generation is unavailable. Try again or select Gemini.");
+  }
+
+  const result = await response.json() as {
+    status?: string;
+    output?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }>;
+  };
+
+  if (result.status === "incomplete") {
+    throw new OpenAiRequestError(502, "OpenAI returned an incomplete draft. Try again with a shorter request.");
+  }
+  const parts = (result.output || []).flatMap((item) =>
+    item.type === "message" && Array.isArray(item.content) ? item.content : []
+  );
+  if (parts.some((part) => part.type === "refusal")) {
+    throw new OpenAiRequestError(422, "OpenAI could not complete this request. Review the supplied content and try again.");
+  }
+  return parts.filter((part) => part.type === "output_text").map((part) => part.text || "").join("\n").trim();
+}
 
 function mapGeminiError(error: unknown): { status: number; message: string } {
   const rawMessage = error instanceof Error ? error.message : String(error);
@@ -151,6 +259,10 @@ async function startServer() {
     res.json({
       ok: true,
       aiConfigured: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim().length > 0),
+      aiProviders: {
+        gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
+        openai: Boolean(process.env.OPENAI_API_KEY?.trim()),
+      },
       firebaseConfigured: Boolean(firebaseConfig && verifyIdToken),
       ownerEnvConfigured: Boolean(process.env.WORKSPACE_OWNER_EMAIL?.trim()),
     });
@@ -245,46 +357,46 @@ async function startServer() {
     }
     const data = validated.data;
 
-    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    const provider = req.body?.provider ?? "gemini";
+    if (provider !== "gemini" && provider !== "openai") {
+      res.status(400).json({ error: "Select Gemini or OpenAI." });
+      return;
+    }
+    const providerName = provider === "openai" ? "OpenAI" : "Gemini";
+    const keyName = provider === "openai" ? "OPENAI_API_KEY" : "GEMINI_API_KEY";
+    const apiKey = process.env[keyName]?.trim();
     if (!apiKey) {
       res.status(503).json({
-        error:
-          "Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets to enable AI generation.",
-        code: "GEMINI_API_KEY_MISSING",
+        error: `${providerName} is not configured. Add ${keyName} in AI Studio Settings > Secrets.`,
+        code: `${keyName}_MISSING`,
       });
       return;
     }
 
     try {
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          headers: {
-            "User-Agent": "aistudio-build",
-          },
-        },
-      });
-
       const isStructuredMode = STRUCTURED_PHASE05_OUTPUT_TYPES.has(data.outputType);
-      const response = await ai.models.generateContent({
-        model: "gemini-4-hydrogen",
-        contents: buildAiUserPrompt(data),
-        config: {
-          systemInstruction: buildAiSystemInstruction(data.language, data.outputType),
-          ...(isStructuredMode
-            ? {
+      const instructions = buildAiSystemInstruction(data.language, data.outputType);
+      const prompt = buildAiUserPrompt(data);
+      const rawText = provider === "openai"
+        ? await generateOpenAiText({ apiKey, instructions, prompt, structured: isStructuredMode })
+        : (await new GoogleGenAI({
+            apiKey,
+            httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+          }).models.generateContent({
+            model: "gemini-4-hydrogen",
+            contents: prompt,
+            config: {
+              systemInstruction: instructions,
+              ...(isStructuredMode ? {
                 responseMimeType: "application/json",
                 responseSchema: PHASE05_RESPONSE_SCHEMA,
-              }
-            : {}),
-        },
-      });
-
-      const rawText = response.text?.trim();
+              } : {}),
+            },
+          })).text?.trim();
       if (!rawText) {
         res.status(502).json({
           error:
-            "Gemini returned an empty response. Try adding a little more detail to the project brief or direction.",
+            `${providerName} returned an empty draft. Try adding more detail to the project brief or direction.`,
         });
         return;
       }
@@ -320,12 +432,23 @@ async function startServer() {
         proposedTasks,
         qaFindings,
         advisory: true,
+        provider,
         language: data.language,
         outputType: data.outputType,
         generatedBy: authResult.member.email,
         generatedAt: new Date().toISOString(),
       });
     } catch (error) {
+      if (provider === "openai") {
+        if (error instanceof OpenAiRequestError) {
+          res.status(error.status).json({ error: error.message });
+        } else if (error instanceof Error && error.name === "TimeoutError") {
+          res.status(504).json({ error: "OpenAI generation timed out. Try again later." });
+        } else {
+          res.status(502).json({ error: "Unable to reach OpenAI. Try again or select Gemini." });
+        }
+        return;
+      }
       const mapped = mapGeminiError(error);
       res.status(mapped.status).json({ error: mapped.message });
     }
@@ -343,7 +466,7 @@ async function startServer() {
     app.use(vite.middlewares);
   } else if (fs.existsSync(distDir)) {
     app.use(express.static(distDir));
-    app.get("/{*splat}", (_req: Request, res: Response) => {
+    app.get("*", (_req: Request, res: Response) => {
       res.sendFile(path.join(distDir, "index.html"));
     });
   }

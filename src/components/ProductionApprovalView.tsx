@@ -47,7 +47,9 @@ import {
 import { normalizeSafeHttpUrl } from "../utils/url";
 import { formatTimestamp } from "./StageText";
 
+type ProductionMode = "review" | "submit" | "tools";
 interface ProductionApprovalViewProps {
+  initialMode?: ProductionMode;
   workspaceId: WorkspaceId;
   projects: Project[];
   deliverables: CreativeDeliverable[];
@@ -73,6 +75,7 @@ interface ProductionApprovalViewProps {
 }
 
 export function ProductionApprovalView({
+  initialMode = "review",
   workspaceId,
   projects,
   deliverables,
@@ -88,6 +91,14 @@ export function ProductionApprovalView({
   onRecordVersionReview,
   onOpenProject,
 }: ProductionApprovalViewProps) {
+  const [mode, setMode] = useState<ProductionMode>(initialMode);
+  const [reviewProjectId, setReviewProjectId] = useState(initialMode === "review" ? initialProjectId ?? "" : "");
+  const [reviewVersion, setReviewVersion] = useState<DeliverableVersion | null>(null);
+  const [pendingPreviewId, setPendingPreviewId] = useState("");
+  const [previewLoadError, setPreviewLoadError] = useState("");
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const reviewDialog = useRef<HTMLDialogElement>(null);
+  const openInitialReview = useRef(initialMode === "review" && Boolean(initialProjectId));
   const [selectedProjectId, setSelectedProjectId] = useState<string>(
     initialProjectId || projects.find((p) => p.deliverableType === "Packaging" || p.deliverableType === "Print")?.id || projects[0]?.id || ""
   );
@@ -95,7 +106,9 @@ export function ProductionApprovalView({
     initialDeliverableId || ""
   );
   const [pendingSavedSpecs, setPendingSavedSpecs] = useState<Record<string, ProductionSpec>>({});
-  const [queueFilter, setQueueFilter] = useState<"Pending" | "All" | "Approved" | "Changes Requested">("Pending");
+  const [queueFilter, setQueueFilter] = useState<"Pending" | "All" | "Approved" | "Changes Requested">(
+    initialMode === "review" && initialProjectId ? "All" : "Pending"
+  );
 
   // Spec form state
   const [dimensions, setDimensions] = useState("");
@@ -219,12 +232,33 @@ export function ProductionApprovalView({
   }, [specs]);
 
   useEffect(() => {
+    const dialog = reviewDialog.current;
+    if (reviewVersion && dialog && !dialog.open) dialog.showModal();
+  }, [reviewVersion]);
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl = "";
+    const proofId = reviewVersion?.proofFileId;
+    setPreviewProof(null);
+    setPreviewLoadError("");
+    setPreviewLoading(Boolean(proofId));
+    if (proofId) {
+      void fetchProofFile(workspaceId, proofId).then((record) => {
+        if (!active) return;
+        objectUrl = URL.createObjectURL(base64ToSafeBlob(record.contentBase64, record.mimeType));
+        setPreviewProof({ record, objectUrl });
+      }).catch(() => {
+        if (active) setPreviewLoadError("The attached proof could not be loaded. Close and open the review again.");
+      }).finally(() => {
+        if (active) setPreviewLoading(false);
+      });
+    }
     return () => {
-      if (previewProof?.objectUrl) {
-        URL.revokeObjectURL(previewProof.objectUrl);
-      }
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [previewProof]);
+  }, [workspaceId, reviewVersion?.proofFileId]);
 
   const selectedProject = useMemo(
     () => projects.find((p) => p.id === selectedProjectId) ?? null,
@@ -331,6 +365,7 @@ export function ProductionApprovalView({
 
   const queueItems = useMemo(() => {
     return versions
+      .filter((v) => !reviewProjectId || v.projectId === reviewProjectId)
       .map((v) => {
         const revs = reviewsByVersion.get(v.id) ?? [];
         const latestDecision: VersionDecisionType | "Pending" =
@@ -343,7 +378,29 @@ export function ProductionApprovalView({
         if (queueFilter === "Approved") return latestDecision === "Approve";
         return latestDecision === "Request Changes";
       });
-  }, [versions, reviewsByVersion, queueFilter]);
+  }, [versions, reviewsByVersion, queueFilter, reviewProjectId]);
+
+  useEffect(() => {
+    if (!pendingPreviewId) return;
+    const submitted = versions.find((version) => version.id === pendingPreviewId);
+    if (submitted) {
+      openInitialReview.current = false;
+      setReviewVersion(submitted);
+      setPendingPreviewId("");
+    }
+  }, [versions, pendingPreviewId]);
+
+  useEffect(() => {
+    if (mode !== "review" || !openInitialReview.current || !initialProjectId || !queueItems.length) return;
+    openInitialReview.current = false;
+    setReviewVersion((queueItems.find((item) => item.latestDecision === "Pending") ?? queueItems[0]).version);
+  }, [initialProjectId, mode, queueItems]);
+
+  const openReview = (version: DeliverableVersion) => {
+    setErrorMsg("");
+    setFeedbackMsg("");
+    setReviewVersion(version);
+  };
 
   const handleSaveSpec = async (e: FormEvent) => {
     e.preventDefault();
@@ -428,7 +485,7 @@ export function ProductionApprovalView({
 
     setBusy(true);
     try {
-      await onSubmitVersion({
+      const submittedId = await onSubmitVersion({
         projectId: selectedProject.id,
         projectName: selectedProject.name,
         deliverableId: linkedDeliv?.id ?? "",
@@ -446,7 +503,11 @@ export function ProductionApprovalView({
       setOriginalFileSize(null);
       setProofPreviewUrl(null);
       setProofReadError("");
-      setFeedbackMsg(`Submitted immutable version ${verTag.trim() || "v1.0"} to Approval Queue.`);
+      setFeedbackMsg(`Version ${verTag.trim() || "v1.0"} sent for review.`);
+      setReviewProjectId(selectedProject.id);
+      setQueueFilter("Pending");
+      setMode("review");
+      setPendingPreviewId(submittedId);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to submit version.");
     } finally {
@@ -463,11 +524,12 @@ export function ProductionApprovalView({
     setFeedbackMsg("");
     setBusy(true);
     try {
-      await onRecordVersionReview(
-        version,
-        decision,
-        reviewNotesByVersion[version.id] ?? ""
-      );
+      const note = reviewNotesByVersion[version.id]?.trim() ?? "";
+      if (decision === "Request Changes" && !note) {
+        setErrorMsg("Add a note explaining what needs to change.");
+        return;
+      }
+      await onRecordVersionReview(version, decision, note);
       setReviewNotesByVersion((prev) => ({ ...prev, [version.id]: "" }));
       setFeedbackMsg(`Recorded ${decision} for ${version.deliverableTitle} (${version.versionTag}).`);
     } catch (err) {
@@ -487,41 +549,32 @@ export function ProductionApprovalView({
     }
   };
 
-  const handlePreviewImageProof = async (proofFileId: string) => {
-    setErrorMsg("");
-    try {
-      const record = await fetchProofFile(workspaceId, proofFileId);
-      if (record.mimeType === "application/pdf") {
-        triggerSafeProofDownload(record);
-        return;
-      }
-      const blob = base64ToSafeBlob(record.contentBase64, record.mimeType);
-      const objectUrl = URL.createObjectURL(blob);
-      setPreviewProof((prev) => {
-        if (prev?.objectUrl) URL.revokeObjectURL(prev.objectUrl);
-        return { record, objectUrl };
-      });
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Unable to preview private proof.");
-    }
-  };
 
   return (
     <div className="space-y-6">
       <div className="border-b border-[#E5E1D8] pb-6">
         <p className="text-xs font-medium text-slate-500">
-          Phase 04 · Packaging & Print Preflight + Approval Queue
+          Artwork review and production
         </p>
         <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">
-          Print Production & Approvals
+          {mode === "review" ? "Review artwork" : mode === "submit" ? "Submit work" : "Print setup"}
         </h1>
-        <p className="mt-1.5 max-w-2xl text-sm text-slate-600">
-          Manage mechanical dimensions, bleed, CMYK/Pantone color profiles, approved food-label placeholders, immutable deliverable versions, and verified internal sign-offs.
-        </p>
+        <div role="group" aria-label="Artwork workflow" className="mt-4 flex flex-wrap gap-2">
+          {([
+            { id: "review", label: "Review artwork" },
+            { id: "submit", label: "Submit work" },
+            { id: "tools", label: "Print setup" },
+          ] as const).filter((item) => item.id !== "submit" || canEdit).map((item) => (
+            <button key={item.id} type="button" aria-pressed={mode === item.id}
+              className={`rounded-lg px-3 py-2 text-sm font-medium ${mode === item.id ? "bg-indigo-600 text-white" : "border border-slate-200 bg-white"}`}
+              onClick={() => { setMode(item.id); setErrorMsg(""); setFeedbackMsg(""); }}>
+              {item.label}
+            </button>
+          ))}
+        </div>
       </div>
 
-      {/* Private Storage / Bounded Proof Architecture Transparency Notice */}
-      <div className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-4 py-3 text-xs leading-relaxed text-indigo-950">
+      {mode === "submit" && <div className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-4 py-3 text-xs leading-relaxed text-indigo-950">
         <div className="flex items-start gap-2.5">
           <HardDrive className="mt-0.5 h-4 w-4 shrink-0 text-indigo-700" aria-hidden="true" />
           <div>
@@ -534,6 +587,8 @@ export function ProductionApprovalView({
           </div>
         </div>
       </div>
+
+      }
 
       {feedbackMsg && (
         <div
@@ -554,8 +609,7 @@ export function ProductionApprovalView({
         </div>
       )}
 
-      {/* Context Selector */}
-      <div className="grid grid-cols-1 gap-4 rounded-lg border border-[#E5E1D8] bg-white p-4 sm:grid-cols-2">
+      {mode !== "review" && <div className="grid grid-cols-1 gap-4 rounded-lg border border-[#E5E1D8] bg-white p-4 sm:grid-cols-2">
         <div>
           <label htmlFor="prod-project-select" className="block text-xs font-medium text-slate-700">
             Production Project
@@ -612,10 +666,10 @@ export function ProductionApprovalView({
         </div>
       </div>
 
-      {/* Two-Column Main Production Grid */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left: Spec & Preflight Form + Deterministic QA + Submit Version */}
-        <div className="space-y-6 lg:col-span-6">
+      }
+      <div>
+        {mode !== "review" && <div className="max-w-3xl space-y-6">
+          {mode === "tools" && <>
           {/* Packaging & Print Spec + Preflight */}
           <form
             onSubmit={handleSaveSpec}
@@ -819,8 +873,8 @@ export function ProductionApprovalView({
             </ul>
           </section>
 
-          {/* Submit Immutable Version */}
-          {canEdit && (
+          </>}
+          {mode === "submit" && canEdit && (
             <form
               onSubmit={handleSubmitVersion}
               className="space-y-4 rounded-lg border border-[#E5E1D8] bg-white p-5"
@@ -828,7 +882,7 @@ export function ProductionApprovalView({
               <div className="flex items-center gap-2 border-b border-[#EFECE4] pb-3">
                 <Upload className="h-4 w-4 text-indigo-600" aria-hidden="true" />
                 <h2 className="text-sm font-semibold text-slate-900">
-                  Submit Immutable Version for Approval
+                  Send artwork for review
                 </h2>
               </div>
 
@@ -960,7 +1014,7 @@ export function ProductionApprovalView({
 
               <div>
                 <label htmlFor="ver-note" className="block text-xs font-medium text-slate-700">
-                  Submission Notes
+                  What changed in this version?s
                 </label>
                 <textarea
                   id="ver-note"
@@ -978,23 +1032,23 @@ export function ProductionApprovalView({
                 className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-indigo-600 px-4 py-2.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
               >
                 <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{busy ? "Submitting..." : "Submit Immutable Version to Queue"}</span>
+                <span>{busy ? "Submitting..." : "Send for review"}</span>
               </button>
             </form>
           )}
         </div>
 
-        {/* Right: Internal Approval Queue & Immutable Version History */}
-        <section className="space-y-4 rounded-lg border border-[#E5E1D8] bg-white p-5 lg:col-span-6">
+        }
+        {mode === "review" && <section className="max-w-4xl space-y-4 rounded-lg border border-[#E5E1D8] bg-white p-5">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EFECE4] pb-3">
             <div className="flex items-center gap-2">
               <FileCheck2 className="h-4 w-4 text-indigo-600" aria-hidden="true" />
               <div>
                 <h2 className="text-sm font-semibold text-slate-900">
-                  Internal Approval Queue
+                  Submitted artwork
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Verified identity sign-offs preserve full immutable version history.
+                  Open a version to view the proof and respond.
                 </p>
               </div>
             </div>
@@ -1017,14 +1071,21 @@ export function ProductionApprovalView({
             </div>
           </div>
 
+          <label className="block max-w-sm text-sm font-medium">
+            Project
+            <select value={reviewProjectId} onChange={(event) => setReviewProjectId(event.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2">
+              <option value="">All projects</option>
+              {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+            </select>
+          </label>
           {queueItems.length === 0 ? (
             <div className="rounded-md border border-dashed border-[#E2DFD7] bg-[#FAF8F5] p-8 text-center text-xs text-slate-500">
-              No submitted versions match the "{queueFilter}" queue filter.
+              No artwork to show in this view.
             </div>
           ) : (
             <div className="space-y-4">
               {queueItems.map(({ version, reviews, latestDecision }) => {
-                const safeHref = normalizeSafeHttpUrl(version.externalUrl);
                 const badgeClass =
                   latestDecision === "Approve"
                     ? "border-emerald-200 bg-emerald-50 text-emerald-800"
@@ -1074,87 +1135,10 @@ export function ProductionApprovalView({
                       <p className="text-xs leading-relaxed text-slate-700">{version.submissionNote}</p>
                     )}
 
-                    {/* Version Artifacts (HTTPS Link + Private Bounded Proof) */}
-                    <div className="flex flex-wrap items-center gap-2">
-                      {safeHref && (
-                        <a
-                          href={safeHref}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 rounded border border-[#D6D2C9] bg-white px-2.5 py-1.5 text-xs font-medium text-indigo-700 hover:bg-slate-50"
-                        >
-                          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Open Versioned Link</span>
-                        </a>
-                      )}
-
-                      {version.proofFileId && (
-                        <>
-                          {version.proofMimeType !== "application/pdf" && (
-                            <button
-                              type="button"
-                              onClick={() => handlePreviewImageProof(version.proofFileId)}
-                              className="inline-flex items-center gap-1.5 rounded border border-[#D6D2C9] bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
-                            >
-                              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>Preview Proof ({Math.ceil(version.proofSizeBytes / 1024)} KB)</span>
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => handleDownloadProof(version.proofFileId)}
-                            className="inline-flex items-center gap-1.5 rounded border border-[#D6D2C9] bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
-                          >
-                            <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>
-                              Download {version.proofFileName} ({Math.ceil(version.proofSizeBytes / 1024)} KB)
-                            </span>
-                          </button>
-                        </>
-                      )}
-                    </div>
-
-                    {/* Reviewer Controls */}
-                    {canEdit && (
-                      <div className="space-y-2 border-t border-[#E5E1D8] pt-3">
-                        <div className="flex items-center justify-between text-[11px] text-slate-500">
-                          <span>
-                            Reviewer: <strong>{session.displayName}</strong> ({session.email})
-                          </span>
-                        </div>
-                        <textarea
-                          rows={2}
-                          aria-label={`Review note for ${version.deliverableTitle} ${version.versionTag}`}
-                          value={reviewNotesByVersion[version.id] ?? ""}
-                          onChange={(e) =>
-                            setReviewNotesByVersion((prev) => ({
-                              ...prev,
-                              [version.id]: e.target.value,
-                            }))
-                          }
-                          placeholder="Record approval notes or required mechanical/artwork changes..."
-                          className="w-full rounded border border-[#D6D2C9] bg-white px-2.5 py-1.5 text-xs text-slate-900"
-                        />
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => handleRecordReview(version, "Approve")}
-                            className="rounded bg-emerald-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-60"
-                          >
-                            Approve {version.versionTag}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => handleRecordReview(version, "Request Changes")}
-                            className="rounded bg-amber-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-800 disabled:opacity-60"
-                          >
-                            Request Changes
-                          </button>
-                        </div>
-                      </div>
-                    )}
+                    <button type="button" onClick={() => openReview(version)}
+                      className="inline-flex items-center gap-2 rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800">
+                      <Eye className="h-4 w-4" aria-hidden="true" /> Open preview
+                    </button>
 
                     {/* Immutable Review History for this Version */}
                     {reviews.length > 0 && (
@@ -1196,50 +1180,101 @@ export function ProductionApprovalView({
               })}
             </div>
           )}
-        </section>
+        </section>}
       </div>
 
-      {/* Safe Image Proof Preview Modal */}
-      {previewProof && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Private Proof Preview"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4"
-        >
-          <div className="w-full max-w-2xl rounded-lg border border-[#E5E1D8] bg-white p-4 shadow-xl">
-            <div className="flex items-center justify-between border-b border-[#EFECE4] pb-3">
+      <dialog ref={reviewDialog} aria-labelledby="proof-review-title"
+        className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[min(72rem,calc(100vw-2rem))] max-w-none overflow-y-auto rounded-xl bg-white p-0 shadow-2xl backdrop:bg-black/65"
+        onClose={() => { setReviewVersion(null); setPreviewProof(null); }}>
+        {reviewVersion && (
+          <>
+            <div className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 sm:px-6">
               <div>
-                <h2 className="text-sm font-semibold text-slate-900">
-                  {previewProof.record.fileName}
-                </h2>
-                <p className="text-xs text-slate-500">
-                  {previewProof.record.mimeType} · {Math.ceil(previewProof.record.sizeBytes / 1024)} KB · Uploaded by{" "}
-                  {previewProof.record.uploadedByName}
-                </p>
+                <h2 id="proof-review-title" className="text-lg font-bold">{reviewVersion.deliverableTitle}</h2>
+                <p className="text-sm text-slate-600">{reviewVersion.projectName} · {reviewVersion.versionTag}</p>
               </div>
-              <button
-                type="button"
-                aria-label="Close proof preview"
-                onClick={() => {
-                  URL.revokeObjectURL(previewProof.objectUrl);
-                  setPreviewProof(null);
-                }}
-                className="rounded p-1 text-slate-500 hover:bg-slate-100"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
+              <button type="button" aria-label="Close preview" onClick={() => reviewDialog.current?.close()}
+                className="rounded-lg border border-slate-200 p-2 hover:bg-slate-50"><X className="h-5 w-5" aria-hidden="true"/></button>
             </div>
-            <div className="mt-4 flex max-h-[70vh] items-center justify-center overflow-auto rounded bg-slate-100 p-2">
-              <img
-                src={previewProof.objectUrl}
-                alt={previewProof.record.fileName}
-                className="max-h-[65vh] w-auto object-contain"
-              />
+            <div className="grid gap-5 p-4 lg:grid-cols-[minmax(0,2fr)_minmax(17rem,1fr)] sm:p-6">
+              <div className="flex min-h-52 items-center justify-center rounded-xl bg-slate-100 p-3">
+                {previewLoading ? <p role="status" className="text-sm text-slate-600">Loading proof…</p>
+                  : previewLoadError ? <p role="alert" className="text-sm text-red-700">{previewLoadError}</p>
+                  : previewProof && previewProof.record.mimeType !== "application/pdf"
+                    ? <img src={previewProof.objectUrl} alt={previewProof.record.fileName} className="max-h-[65dvh] w-full object-contain" />
+                    : <p className="text-center text-sm text-slate-600">{previewProof ? "Open the PDF proof to review it." : "Open the version link to view this proof."}</p>}
+              </div>
+              <div className="min-w-0 space-y-4">
+                {previewProof?.record.mimeType === "application/pdf" && (
+                  <a href={previewProof.objectUrl} target="_blank" rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold">
+                    <ExternalLink className="h-4 w-4" aria-hidden="true" /> Open PDF proof
+                  </a>
+                )}
+                {normalizeSafeHttpUrl(reviewVersion.externalUrl) && (
+                  <a href={normalizeSafeHttpUrl(reviewVersion.externalUrl) || undefined} target="_blank" rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold">
+                    <ExternalLink className="h-4 w-4" aria-hidden="true" /> Open version link
+                  </a>
+                )}
+                {previewProof && (
+                  <button type="button" onClick={() => void handleDownloadProof(reviewVersion.proofFileId)}
+                    className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm">
+                    <Download className="h-4 w-4" aria-hidden="true" /> Download proof
+                  </button>
+                )}
+                <div className="rounded-lg border border-slate-200 p-3">
+                  <h3 className="text-sm font-semibold">Version notes</h3>
+                  <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-600">{reviewVersion.submissionNote || "No notes for this version."}</p>
+                </div>
+                {errorMsg && <p role="alert" className="rounded-lg bg-red-50 p-2 text-sm text-red-800">{errorMsg}</p>}
+                {feedbackMsg && <p role="status" className="rounded-lg bg-emerald-50 p-2 text-sm text-emerald-900">{feedbackMsg}</p>}
+                {canEdit ? (
+                  <>
+                    <label className="block text-sm font-semibold" htmlFor="proof-review-note">Review note</label>
+                    <textarea id="proof-review-note" rows={4} maxLength={4000}
+                      value={reviewNotesByVersion[reviewVersion.id] ?? ""}
+                      onChange={(event) => setReviewNotesByVersion((previous) => ({ ...previous, [reviewVersion.id]: event.target.value }))}
+                      placeholder="Add feedback or explain what needs to change."
+                      className="w-full rounded-lg border border-slate-300 p-2.5 text-sm" />
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" disabled={busy || previewLoading} onClick={() => void handleRecordReview(reviewVersion, "Approve")}
+                        className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Approve</button>
+                      <button type="button" disabled={busy || previewLoading} onClick={() => void handleRecordReview(reviewVersion, "Request Changes")}
+                        className="rounded-lg bg-amber-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Request changes</button>
+                    </div>
+                  </>
+                ) : <p className="text-sm text-slate-600">An editor or owner can record a decision.</p>}
+                {(reviewsByVersion.get(reviewVersion.id)?.length ?? 0) > 0 && (
+                  <details className="rounded-lg border border-slate-200 p-3">
+                    <summary className="cursor-pointer text-sm font-semibold">Review history</summary>
+                    <ul className="mt-2 divide-y divide-slate-200 text-sm">
+                      {(reviewsByVersion.get(reviewVersion.id) ?? []).map((review) => (
+                        <li key={review.id} className="break-words py-2">
+                          <strong>{review.decision}</strong> · {review.reviewerName}
+                          {review.note && <p className="whitespace-pre-wrap text-slate-600">{review.note}</p>}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+                {versions.some((version) => version.id !== reviewVersion.id && version.projectId === reviewVersion.projectId && version.deliverableId === reviewVersion.deliverableId && (version.deliverableId || version.deliverableTitle === reviewVersion.deliverableTitle)) && (
+                  <details className="rounded-lg border border-slate-200 p-3">
+                    <summary className="cursor-pointer text-sm font-semibold">Other versions</summary>
+                    <ul className="mt-2 space-y-1 text-sm">
+                      {versions.filter((version) => version.id !== reviewVersion.id && version.projectId === reviewVersion.projectId && version.deliverableId === reviewVersion.deliverableId && (version.deliverableId || version.deliverableTitle === reviewVersion.deliverableTitle)).map((version) => (
+                        <li key={version.id}><button type="button" className="py-1 font-medium underline" onClick={() => openReview(version)}>
+                          Open {version.versionTag} · {formatTimestamp(version.createdAt)}
+                        </button></li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </dialog>
     </div>
   );
 }

@@ -61,6 +61,9 @@ const PHASE05_OUTPUT_OPTIONS: { id: AIOutputType; label: string; hint: string }[
 
 const ALL_OUTPUT_OPTIONS = [...LEGACY_OUTPUT_OPTIONS, ...PHASE05_OUTPUT_OPTIONS];
 const LANGUAGE_OPTIONS: AILanguage[] = ["English", "Sinhala"];
+type AIProvider = "gemini" | "openai";
+const PROVIDER_NAMES = { gemini: "Gemini", openai: "OpenAI" } as const;
+const PROVIDER_KEYS = { gemini: "GEMINI_API_KEY", openai: "OPENAI_API_KEY" } as const;
 
 interface EditableProposedTask {
   key: string;
@@ -92,7 +95,10 @@ export function AIStudioView({
   const [language, setLanguage] = useState<AILanguage>("English");
   const [additionalNotes, setAdditionalNotes] = useState("");
 
-  const [aiServerConfigured, setAiServerConfigured] = useState<boolean | null>(null);
+  const [provider, setProvider] = useState<AIProvider>("gemini");
+  const [providerStatus, setProviderStatus] = useState<Partial<Record<AIProvider, boolean>>>({});
+  const aiServerConfigured = providerStatus[provider];
+  const providerName = PROVIDER_NAMES[provider];
   const [isGenerating, setIsGenerating] = useState(false);
   const [isSavingBrief, setIsSavingBrief] = useState(false);
   const [confirmReplaceBrief, setConfirmReplaceBrief] = useState(false);
@@ -107,6 +113,7 @@ export function AIStudioView({
     projectName: string;
     language: AILanguage;
     outputType: AIOutputType;
+    provider: AIProvider;
   } | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -114,12 +121,11 @@ export function AIStudioView({
     let active = true;
     fetch("/api/health")
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { aiConfigured?: boolean } | null) => {
-        if (!active) return;
-        setAiServerConfigured(typeof data?.aiConfigured === "boolean" ? data.aiConfigured : null);
+      .then((data: { aiConfigured?: boolean; aiProviders?: Partial<Record<AIProvider, boolean>> } | null) => {
+        if (active) setProviderStatus(data?.aiProviders ?? { gemini: data?.aiConfigured });
       })
       .catch(() => {
-        if (active) setAiServerConfigured(null);
+        if (active) setProviderStatus({});
       });
     return () => {
       active = false;
@@ -219,7 +225,7 @@ export function AIStudioView({
           `Substrate/Finish: ${primarySpecForContext.substrateFinish || "Unspecified"}`,
           `Label Copy Status: ${primarySpecForContext.labelCopyStatus}`,
           `Placeholders Note: ${primarySpecForContext.labelPlaceholdersNote || "None"}`,
-          `Vendor Notes: ${primarySpecForContext.vendorNotes || "None"}`,
+          ...(provider === "gemini" ? [`Vendor Notes: ${primarySpecForContext.vendorNotes || "None"}`] : []),
           `Checks -> Bleed:${primarySpecForContext.bleedVerified}, CMYK:${primarySpecForContext.cmykVerified}, FontsOutlined:${primarySpecForContext.fontsOutlined}, BarcodeQuietZone:${primarySpecForContext.barcodeQuietZone}, FoodPlaceholdersOnly:${primarySpecForContext.foodLabelPlaceholdersOnly}`,
         ].join(" | ")
       : "";
@@ -232,7 +238,7 @@ export function AIStudioView({
               (t) =>
                 `- ${t.title} [${t.status}, ${t.priority}${
                   t.dueDate ? `, due ${t.dueDate}` : ""
-                }${t.assigneeName ? `, owner ${t.assigneeName}` : ""}]`
+                }${provider === "gemini" && t.assigneeName ? `, owner ${t.assigneeName}` : ""}]`
             )
             .join("\n")
         : "";
@@ -275,6 +281,7 @@ export function AIStudioView({
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
+          provider,
           projectName: selectedProject.name,
           campaignBrand: selectedProject.campaignBrand,
           deliverableType: selectedProject.deliverableType,
@@ -295,8 +302,8 @@ export function AIStudioView({
       };
 
       if (!response.ok || !payload.output) {
-        if (response.status === 503 || payload.code === "GEMINI_API_KEY_MISSING") {
-          setAiServerConfigured(false);
+        if (payload.code === `${PROVIDER_KEYS[provider]}_MISSING`) {
+          setProviderStatus((previous) => ({ ...previous, [provider]: false }));
         }
         setErrorMsg(
           payload.error || `Generation failed with status ${response.status}. Please try again.`
@@ -304,7 +311,7 @@ export function AIStudioView({
         return;
       }
 
-      setAiServerConfigured(true);
+      setProviderStatus((previous) => ({ ...previous, [provider]: true }));
       setDraftText(payload.output);
       const colomboToday = getColomboTodayDateStr();
       const normalizedTasks: EditableProposedTask[] = Array.isArray(payload.proposedTasks)
@@ -332,6 +339,7 @@ export function AIStudioView({
         projectName: selectedProject.name,
         language,
         outputType,
+        provider,
       });
     } catch {
       setErrorMsg("Unable to reach the server AI route. Verify the app server is running and retry.");
@@ -442,7 +450,7 @@ export function AIStudioView({
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#E5E1D8] pb-6">
         <div>
           <p className="text-xs font-medium text-slate-500">
-            Phase 05 · Grounded Gemini Studio & Preflight Intelligence
+            Project-grounded AI & Preflight QA
           </p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">
             AI Creative Intelligence
@@ -456,13 +464,13 @@ export function AIStudioView({
           {aiServerConfigured === true && (
             <span className="inline-flex items-center gap-1.5 rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-medium text-emerald-800">
               <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-              Gemini Server Route Ready
+              {providerName} configured
             </span>
           )}
           {aiServerConfigured === false && (
             <span className="inline-flex items-center gap-1.5 rounded border border-amber-200 bg-amber-50 px-2.5 py-1 font-medium text-amber-900">
               <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-              GEMINI_API_KEY Missing (503) · Local QA Active
+              {providerName} setup needed
             </span>
           )}
         </div>
@@ -482,7 +490,7 @@ export function AIStudioView({
           role="status"
           className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-950"
         >
-          <strong>Gemini Server Key Not Configured:</strong> <code className="font-mono">GEMINI_API_KEY</code> is unset on the server, so remote Gemini generation returns HTTP <code className="font-mono">503</code>. Deterministic Print & Copy Preflight QA below remains fully operational without external AI.
+          <strong>{providerName} setup:</strong> Add <code className="font-mono">{PROVIDER_KEYS[provider]}</code> in Google AI Studio Settings → Secrets to enable generation. Local Preflight QA is available.
         </div>
       )}
 
@@ -492,6 +500,19 @@ export function AIStudioView({
           onSubmit={handleGenerate}
           className="space-y-5 rounded-lg border border-[#E5E1D8] bg-white p-5 lg:col-span-5"
         >
+          <div>
+            <label htmlFor="ai-provider" className="block text-sm font-medium text-slate-800">AI Provider</label>
+            <select id="ai-provider" value={provider} disabled={isGenerating}
+              onChange={(event) => {
+                setProvider(event.target.value as AIProvider);
+                setErrorMsg("");
+              }}
+              className="mt-1.5 w-full rounded-md border border-[#D6D2C9] bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600">
+              <option value="gemini">Gemini</option>
+              <option value="openai">OpenAI</option>
+            </select>
+            <p className="mt-1.5 text-xs text-slate-600">Running a request sends the selected project context to {providerName}.</p>
+          </div>
           <div>
             <label htmlFor="ai-project-select" className="block text-sm font-medium text-slate-800">
               Target Project
@@ -689,7 +710,7 @@ export function AIStudioView({
 
           <button
             type="submit"
-            disabled={!canEdit || isGenerating || !selectedProject}
+            disabled={!canEdit || isGenerating || !selectedProject || aiServerConfigured === false}
             className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
           >
             {isGenerating ? (
@@ -771,7 +792,7 @@ export function AIStudioView({
                   <p className="mt-0.5 text-xs text-slate-500">
                     {generatedMeta.projectName} ·{" "}
                     {ALL_OUTPUT_OPTIONS.find((o) => o.id === generatedMeta.outputType)?.label} ·{" "}
-                    {generatedMeta.language}
+                    {generatedMeta.language} · {PROVIDER_NAMES[generatedMeta.provider]}
                   </p>
                 )}
               </div>

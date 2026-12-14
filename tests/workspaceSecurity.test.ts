@@ -7,7 +7,7 @@ import {
   normalizeEmail,
   verifyBearerIdentity,
   type VerifyIdTokenFn,
-} from "../server/authGuard.js";
+} from "../server/authGuard.ts";
 import {
   buildImportPreview,
   sanitizeFirestoreId,

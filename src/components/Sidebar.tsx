@@ -194,9 +194,6 @@ export function WorkspaceHeader({
       <button type="button" className="workspace-icon-button workspace-mobile-toggle" onClick={onOpenMenu} aria-label="Open sidebar">
         <Menu size={20} aria-hidden="true" />
       </button>
-      <button type="button" className="workspace-search-trigger" onClick={() => search.current?.showModal()}>
-        <Search size={19} aria-hidden="true" /><span>Search projects and tasks…</span><kbd aria-hidden="true">⌘ / Ctrl K</kbd>
-      </button>
       <span className={`workspace-sync is-${syncState}`} role="status"><i className="workspace-status-dot" aria-hidden="true" />{syncLabels[syncState]}</span>
       <button type="button" className="workspace-icon-button workspace-notifications" onClick={onOpenActivity}
         aria-label={`Open activity and notifications (${unreadCount} unread)`}>
