@@ -368,6 +368,7 @@ export type WorkspaceView =
   | "dashboard"
   | "tasks"
   | "planner"
+  | "social_content"
   | "inbox"
   | "projects"
   | "project_detail"
@@ -410,3 +411,4 @@ export interface AuthenticatedSession {
   role: MemberRole;
   status: MemberStatus;
 }
+

@@ -18,11 +18,14 @@ import {
 } from "./server/authGuard.ts";
 import {
   PHASE05_RESPONSE_SCHEMA,
+  SOCIAL_PLAN_RESPONSE_SCHEMA,
   STRUCTURED_PHASE05_OUTPUT_TYPES,
   buildAiSystemInstruction,
   buildAiUserPrompt,
   validateAiRequestPayload,
 } from "./server/aiContract.ts";
+
+import { parseContentPlan } from "./src/social/content.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -82,7 +85,7 @@ async function generateOpenAiText(input: {
   apiKey: string;
   instructions: string;
   prompt: string;
-  structured: boolean;
+  format?: { type: string; name: string; strict: boolean; schema: object };
 }): Promise<string> {
   const response = await fetch("https://api.openai.com/v1/responses", {
     method: "POST",
@@ -93,7 +96,7 @@ async function generateOpenAiText(input: {
       input: input.prompt,
       store: false,
       max_output_tokens: 4200,
-      ...(input.structured ? { text: { format: OPENAI_STRUCTURED_FORMAT } } : {}),
+      ...(input.format ? { text: { format: input.format } } : {}),
     }),
     signal: AbortSignal.timeout(60_000),
   });
@@ -374,11 +377,15 @@ async function startServer() {
     }
 
     try {
+      const isSocialPlan = data.outputType === "monthly_social_plan";
       const isStructuredMode = STRUCTURED_PHASE05_OUTPUT_TYPES.has(data.outputType);
       const instructions = buildAiSystemInstruction(data.language, data.outputType);
       const prompt = buildAiUserPrompt(data);
+      const openAiFormat = isSocialPlan
+        ? { type: "json_schema", name: "surasa_monthly_social_plan", strict: true, schema: SOCIAL_PLAN_RESPONSE_SCHEMA }
+        : isStructuredMode ? OPENAI_STRUCTURED_FORMAT : undefined;
       const rawText = provider === "openai"
-        ? await generateOpenAiText({ apiKey, instructions, prompt, structured: isStructuredMode })
+        ? await generateOpenAiText({ apiKey, instructions, prompt, format: openAiFormat })
         : (await new GoogleGenAI({
             apiKey,
             httpOptions: { headers: { "User-Agent": "aistudio-build" } },
@@ -387,7 +394,10 @@ async function startServer() {
             contents: prompt,
             config: {
               systemInstruction: instructions,
-              ...(isStructuredMode ? {
+              ...(isSocialPlan ? {
+                responseMimeType: "application/json",
+                responseJsonSchema: SOCIAL_PLAN_RESPONSE_SCHEMA,
+              } : isStructuredMode ? {
                 responseMimeType: "application/json",
                 responseSchema: PHASE05_RESPONSE_SCHEMA,
               } : {}),
@@ -398,6 +408,22 @@ async function startServer() {
           error:
             `${providerName} returned an empty draft. Try adding more detail to the project brief or direction.`,
         });
+        return;
+      }
+
+      if (isSocialPlan) {
+        let posts: ReturnType<typeof parseContentPlan> = [];
+        try {
+          const parsed = JSON.parse(rawText) as { posts?: unknown };
+          posts = parseContentPlan(parsed?.posts, data.targetMonth);
+        } catch {
+          // An invalid structured response cannot be applied to a calendar.
+        }
+        if (!posts.length) {
+          res.status(502).json({ error: `${providerName} did not return usable posts for the selected month.` });
+          return;
+        }
+        res.json({ socialPosts: posts, advisory: true });
         return;
       }
 
@@ -480,3 +506,4 @@ startServer().catch((err) => {
   console.error("Failed to start Surasa Creative OS server:", err);
   process.exit(1);
 });
+

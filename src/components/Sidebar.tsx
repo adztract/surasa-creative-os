@@ -30,6 +30,7 @@ const groups: { label: string; items: { id: WorkspaceView; label: string; icon: 
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
     { id: "tasks", label: "Tasks", icon: CheckSquare },
     { id: "planner", label: "Planner", icon: CalendarDays },
+    { id: "social_content", label: "Social Content", icon: Layers },
   ] },
   { label: "Production", items: [
     { id: "inbox", label: "Work Inbox", icon: Inbox },
@@ -222,3 +223,4 @@ export function WorkspaceHeader({
     </header>
   );
 }
+

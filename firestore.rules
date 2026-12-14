@@ -691,6 +691,67 @@ service cloud.firestore {
           && isWorkspaceOwner();
       }
 
+      function canWriteSocialContent() {
+        return isVerifiedUser()
+          && (
+            (workspaceId == 'surasa-primary' && isWorkspaceEditorOrOwner())
+            || (workspaceId == 'surasa-demo' && isWorkspaceOwner())
+          );
+      }
+
+      function validSocialText(value, min, max) {
+        return value is string && value.size() >= min && value.size() <= max;
+      }
+
+      function validSocialVersion(data, fields) {
+        return data.keys().hasAll(fields) && data.keys().hasOnly(fields)
+          && data.version is int && data.version >= 1
+          && data.updatedAt == request.time;
+      }
+
+      function validSocialPost(data) {
+        return validSocialVersion(data, [
+          'title', 'brand', 'campaign', 'format', 'platform', 'artworkDue', 'publishDate',
+          'direction', 'rationale', 'status', 'deliverableId', 'version', 'updatedAt'
+        ])
+          && validSocialText(data.title, 1, 160)
+          && validSocialText(data.brand, 1, 160)
+          && validSocialText(data.direction, 0, 3000)
+          && validSocialText(data.rationale, 0, 800)
+          && data.campaign in ['Awareness', 'Product Launch', 'Paid Ads', 'Always-on', 'Other']
+          && data.format in ['Static post', 'Carousel', 'Reel', 'Story', 'Video']
+          && data.platform in ['Facebook', 'Instagram', 'Facebook + Instagram', 'TikTok', 'YouTube', 'LinkedIn', 'Other']
+          && data.status in ['Planned', 'In design', 'Ready to publish', 'Published']
+          && isValidDateStr(data.artworkDue) && isValidDateStr(data.publishDate)
+          && isValidIdOrEmpty(data.deliverableId);
+      }
+
+      match /socialPosts/{postId} {
+        allow read: if isVerifiedUser() && isValidWorkspaceId(workspaceId) && isActiveMember();
+        allow create: if canWriteSocialContent() && isValidId(postId)
+          && validSocialPost(incoming()) && incoming().version == 1;
+        allow update: if canWriteSocialContent() && isValidId(postId)
+          && validSocialPost(incoming()) && incoming().version == existing().version + 1;
+      }
+
+      match /socialBriefs/{month} {
+        function validBrief() {
+          return month.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')
+            && validSocialVersion(incoming(), [
+              'brand', 'objectives', 'campaigns', 'language', 'version', 'updatedAt'
+            ])
+            && validSocialText(incoming().brand, 1, 160)
+            && validSocialText(incoming().objectives, 1, 3000)
+            && validSocialText(incoming().campaigns, 0, 3000)
+            && incoming().language in ['English', 'Sinhala'];
+        }
+
+        allow get: if isVerifiedUser() && isValidWorkspaceId(workspaceId) && isActiveMember();
+        allow create: if canWriteSocialContent() && validBrief() && incoming().version == 1;
+        allow update: if canWriteSocialContent() && validBrief()
+          && incoming().version == existing().version + 1;
+      }
+
       // Shared Projects
       match /projects/{projectId} {
         allow get: if isVerifiedUser()
@@ -1377,3 +1438,4 @@ service cloud.firestore {
     }
   }
 }
+

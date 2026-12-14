@@ -13,6 +13,8 @@ import {
   where,
   writeBatch,
   type Unsubscribe,
+  type DocumentData,
+  type DocumentReference,
 } from "firebase/firestore";
 import {
   OperationType,
@@ -511,10 +513,12 @@ export async function createWorkspaceTask(
   workspaceId: WorkspaceId,
   input: TaskFormInput,
   actor: ActorIdentity,
-  activeMemberEmails?: Set<string>
+  activeMemberEmails?: Set<string>,
+  existingTaskId?: string
 ): Promise<string> {
   validateTaskInput(input);
-  const taskId = makeSafeId("task");
+  const taskId = existingTaskId ?? makeSafeId("task");
+  if (!SAFE_ID_PATTERN.test(taskId) || taskId.length > 128) throw new Error("Invalid task identifier.");
   const taskPath = `workspaces/${workspaceId}/tasks/${taskId}`;
   const taskRef = doc(db, "workspaces", workspaceId, "tasks", taskId);
 
@@ -529,8 +533,7 @@ export async function createWorkspaceTask(
   const dueDate = input.dueDate.trim();
   const scheduledDate = input.scheduledDate.trim();
 
-  try {
-    const batch = writeBatch(db);
+  const writeTask = (batch: { set: (ref: DocumentReference, data: DocumentData) => unknown }) => {
     batch.set(taskRef, {
       title,
       description,
@@ -599,8 +602,19 @@ export async function createWorkspaceTask(
         updatedAt: serverTimestamp(),
       });
     }
+  };
 
-    await batch.commit();
+  try {
+    if (existingTaskId) {
+      await runTransaction(db, async (transaction) => {
+        const existing = await transaction.get(taskRef);
+        if (!existing.exists()) writeTask(transaction);
+      });
+    } else {
+      const batch = writeBatch(db);
+      writeTask(batch);
+      await batch.commit();
+    }
     return taskId;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, taskPath);
@@ -1203,3 +1217,4 @@ export async function markAllNotificationsRead(
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
+

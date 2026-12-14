@@ -15,6 +15,7 @@ import { ProjectsView } from "./components/ProjectsView";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar, WorkspaceHeader } from "./components/Sidebar";
 import { TasksView } from "./components/TasksView";
+import { SocialContentView } from "./social/SocialContentView";
 import {
   StaleEditError,
   auth,
@@ -834,9 +835,9 @@ export default function App() {
   };
 
   // Phase 02 Handlers
-  const handleCreateTask = async (input: TaskFormInput) => {
-    if (!canEdit) return;
-    await createWorkspaceTask(workspaceId, input, actor, activeMemberEmails);
+  const handleCreateTask = async (input: TaskFormInput, taskId?: string) => {
+    if (!canEdit) throw new Error("Editor or owner access is required.");
+    await createWorkspaceTask(workspaceId, input, actor, activeMemberEmails, taskId);
   };
 
   const handleUpdateTask = async (
@@ -1051,6 +1052,22 @@ export default function App() {
                 />
               )}
 
+              {activeView === "social_content" && (
+                <SocialContentView
+                  key={workspaceId}
+                  workspaceId={workspaceId}
+                  canEdit={canEdit}
+                  deliverables={creativeDeliverables}
+                  tasks={tasks}
+                  getAuthToken={getAuthToken}
+                  onCreateTask={handleCreateTask}
+                  onToggleTask={handleToggleTaskComplete}
+                  onOpenTask={handleOpenTaskInTasksView}
+                  onOpenProduction={handleOpenProductionForProject}
+                  onOpenCreativeWork={() => handleNavigate("creative_work")}
+                />
+              )}
+
               {activeView === "inbox" && (
                 <InboxView
                   requests={inboxRequests}
@@ -1228,3 +1245,4 @@ export default function App() {
     </div>
   );
 }
+
