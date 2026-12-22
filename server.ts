@@ -1,3 +1,4 @@
+import { gmailArtworkFailure, readGmailArtworkConfig, readLatestGmailArtwork } from "./server/gmailArtwork.ts";
 import { analyzeArchive, readArchiveAnalysisInput } from "./server/archiveAnalysis.ts";
 import "dotenv/config";
 import express from "express";
@@ -338,6 +339,31 @@ async function startServer() {
       databaseId: firebaseConfig?.firestoreDatabaseId,
       message: authResult.message,
     });
+  });
+
+  app.post("/api/completed-work/import-gmail", async (req: Request, res: Response) => {
+    const authorized = await authorizeWorkspaceRequest({
+      authHeader: req.headers.authorization,
+      requiredRoles: ["owner"],
+      config: firebaseConfig,
+      verifyIdToken,
+    });
+    if (!authorized.ok) {
+      res.status(authorized.status).json({ error: authorized.message });
+      return;
+    }
+    const gmail = readGmailArtworkConfig(process.env);
+    if (!gmail) {
+      res.status(503).json({ error: "The dedicated Gmail inbox has not been configured." });
+      return;
+    }
+    res.set("Cache-Control", "no-store");
+    try {
+      res.json(await readLatestGmailArtwork(gmail));
+    } catch (error) {
+      const failure = gmailArtworkFailure(error);
+      res.status(failure.status).json({ error: failure.message });
+    }
   });
 
   app.post("/api/ai/completed-work", async (req: Request, res: Response) => {

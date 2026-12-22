@@ -155,7 +155,7 @@ service cloud.firestore {
       return !data.keys().hasAny(fields)
         || (data.keys().hasAll(fields)
           && isValidDateStr(data.completedOn)
-          && data.completionSource in ['WhatsApp', 'Verbal', 'Other']
+          && data.completionSource in ['WhatsApp', 'Verbal', 'Other', 'Email']
           && data.completionNotes is string && data.completionNotes.size() <= 8000
           && data.completionResources is string && data.completionResources.size() <= 1200);
     }

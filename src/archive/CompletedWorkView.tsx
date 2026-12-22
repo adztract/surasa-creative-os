@@ -82,6 +82,31 @@ export function CompletedWorkView({ workspaceId, actor, canEdit, roster, tasks, 
     });
   }
 
+  function importGmail() {
+    void run("Importing Gmail artwork…", async () => {
+      const token = await getAuthToken();
+      if (!token) throw new Error("Sign in again to import artwork.");
+      const response = await fetch("/api/completed-work/import-gmail", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const result = await response.json().catch(() => null);
+      if (!response.ok || !result) throw new Error(result?.error || "Gmail could not be imported.");
+      const prepared: CompressedImageResult[] = [];
+      for (const image of result.images) {
+        const bytes = Uint8Array.from(atob(image.data), (character) => character.charCodeAt(0));
+        const file = new File([bytes], image.name, { type: image.mimeType });
+        prepared.push(await compressAndValidateImageFile(file, 4 * 1024 * 1024));
+      }
+      setImages(prepared);
+      setSource("Email");
+      setNotes([result.subject, result.text].filter(Boolean).join("\n\n").slice(0, 4000));
+      setOperationId(`gmail-${result.id}`);
+      setMatch("");
+      setNotice("Gmail artwork loaded. Analyze the images and confirm the project before saving.");
+    });
+  }
+
   function selectProject(projectId: string) {
     setTarget(projectId);
     const previous = catalog?.find(({ project }) => project.id === projectId)?.completion;
@@ -180,6 +205,9 @@ export function CompletedWorkView({ workspaceId, actor, canEdit, roster, tasks, 
         <div className="social-panel-heading"><h2>Log final work</h2><Archive size={19} /></div>
         <form className="social-form" onSubmit={submit}>
           <fieldset disabled={!!busy || !catalog}>
+            {roster.some((person) => person.email === actor.email && person.role === "owner" && person.status === "active")
+              && <div><button type="button" disabled={images.length > 0 || Boolean(notes || summary || resources || target || name || brand)}
+                onClick={importGmail}><FilePlus2 size={16} /> Import latest Gmail artwork</button></div>}
             <div className="social-form-grid">
               <label>How the request arrived<select value={source} onChange={(event) => setSource(event.target.value as CompletionSource)}>
                 {COMPLETION_SOURCES.map((item) => <option key={item}>{item}</option>)}
