@@ -57,9 +57,9 @@ async function prepareImage(blob: Blob, originalName: string): Promise<Compresse
   return { fileName, mimeType, sizeBytes: blob.size, contentBase64, dataUrl };
 }
 
-export async function compressAndValidateImageFile(file: File): Promise<CompressedImageResult> {
+export async function compressAndValidateImageFile(file: File, maxInputBytes = MAX_INPUT_IMAGE_BYTES): Promise<CompressedImageResult> {
   if (!Number.isFinite(file.size) || file.size < 1) throw new Error("Select a nonempty image file.");
-  if (file.size > MAX_INPUT_IMAGE_BYTES) throw new Error("Choose an image of 1 MiB or less.");
+  if (file.size > maxInputBytes) throw new Error(`Choose an image of ${maxInputBytes / (1024 * 1024)} MiB or less.`);
   const mime = file.type.trim().toLowerCase();
   if (!isRasterType(mime)) throw new Error("Choose a PNG, JPEG, or WEBP image.");
 
@@ -106,3 +106,4 @@ export async function compressAndValidateImageFile(file: File): Promise<Compress
     URL.revokeObjectURL(objectUrl);
   }
 }
+

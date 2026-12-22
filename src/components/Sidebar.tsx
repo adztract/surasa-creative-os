@@ -35,6 +35,7 @@ const groups: { label: string; items: { id: WorkspaceView; label: string; icon: 
   { label: "Production", items: [
     { id: "inbox", label: "Work Inbox", icon: Inbox },
     { id: "projects", label: "Projects", icon: FolderKanban },
+    { id: "completed_work", label: "Completed Work", icon: FileCheck2 },
     { id: "creative_work", label: "Creative Work", icon: Layers },
     { id: "production", label: "Print & Approvals", icon: FileCheck2 },
     { id: "ai_studio", label: "AI Studio", icon: Sparkles },

@@ -371,6 +371,7 @@ export type WorkspaceView =
   | "social_content"
   | "inbox"
   | "projects"
+  | "completed_work"
   | "project_detail"
   | "creative_work"
   | "production"
