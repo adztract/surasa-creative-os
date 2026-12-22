@@ -4,7 +4,7 @@ import type { TaskFormInput } from "../services/operationsDb";
 import type { ActorIdentity } from "../services/workspaceDb";
 import { DELIVERABLE_TYPES, type DeliverableType, type Project, type RosterEntry, type WorkspaceId, type WorkspaceTask } from "../types";
 import { formatColomboDateShort, getColomboTodayDateStr } from "../utils/colomboTime";
-import { compressAndValidateImageFile, type CompressedImageResult } from "../utils/imageCompressor";
+import { decodeAttachment, pdfDescription, pdfPreviews, prepareArtwork, type ArtworkPreview } from "./artworkFiles";
 import { saveFinalWork, subscribeToArchiveCatalog, type CatalogProject } from "./db";
 import { COMPLETION_SOURCES, MAX_FINAL_IMAGES, type CompletionSource } from "./model";
 import {
@@ -34,7 +34,9 @@ export function CompletedWorkView({ workspaceId, actor, canEdit, roster, tasks, 
   const [catalog, setCatalog] = useState<CatalogProject[] | null>(null);
   const [catalogError, setCatalogError] = useState("");
   const [month, setMonth] = useState(today.slice(0, 7));
-  const [images, setImages] = useState<CompressedImageResult[]>([]);
+  const [images, setImages] = useState<ArtworkPreview[]>([]);
+  const zoom = useRef<HTMLDialogElement>(null);
+  const [enlarged, setEnlarged] = useState<ArtworkPreview | null>(null);
   const [source, setSource] = useState<CompletionSource>("WhatsApp");
   const [notes, setNotes] = useState("");
   const [summary, setSummary] = useState("");
@@ -116,15 +118,24 @@ export function CompletedWorkView({ workspaceId, actor, canEdit, roster, tasks, 
   }
 
   function addImages(files: File[]) {
-    if (images.length + files.length > MAX_FINAL_IMAGES) {
-      setError(`Add up to ${MAX_FINAL_IMAGES} final images per save.`);
-      return;
-    }
-    void run("Preparing images…", async () => {
-      const prepared: CompressedImageResult[] = [];
-      for (const file of files) prepared.push(await compressAndValidateImageFile(file, 20 * 1024 * 1024));
+    void run("Preparing artwork previews…", async () => {
+      const prepared = await prepareArtwork(files, MAX_FINAL_IMAGES - images.length);
       setImages((current) => [...current, ...prepared]);
       setMatch("");
+    });
+  }
+
+  function choosePage(index: number, page: number) {
+    const pdf = images[index].pdf;
+    if (!pdf || page === pdf.page || busy) return;
+    void run("Preparing PDF page…", async () => {
+      if (images.some(item => item.pdf?.original === pdf.original && item.pdf.page === page)) {
+        throw new Error("That page is already selected.");
+      }
+      const [replacement] = await pdfPreviews(pdf.original, 1, page);
+      setImages(current => current.map((item, i) => i === index ? replacement : item));
+      setMatch("");
+      setNotice("Page changed. Select Analyze with Gemini to refresh the project details.");
     });
   }
 
@@ -153,18 +164,26 @@ export function CompletedWorkView({ workspaceId, actor, canEdit, roster, tasks, 
           return;
         }
         setChecking(false);
+        if (failure instanceof MailError && failure.status === 422) {
+          setConnected(true);
+          setMailStatus("Checks paused. Check the file requirements, then try again.");
+          throw failure;
+        }
         session.current = "";
         setConnected(connection.serverConnected);
         setMailStatus("Checks paused. Reconnect or try again.");
         throw failure;
       }
-      setSkipped((ids) => [result.id, ...ids].slice(0, 50));
-      const prepared: CompressedImageResult[] = [];
-      for (const image of result.images) {
-        const bytes = Uint8Array.from(atob(image.data), (character) => character.charCodeAt(0));
-        const file = new File([bytes], image.name, { type: image.mimeType });
-        prepared.push(await compressAndValidateImageFile(file, 4 * 1024 * 1024));
+      setBusy("Preparing artwork previews…");
+      let prepared: ArtworkPreview[];
+      try {
+        prepared = await prepareArtwork(result.images.map(decodeAttachment));
+      } catch (failure) {
+        setChecking(false);
+        setMailStatus("Preview failed. The original stays in Gmail. Retry with Check now.");
+        throw failure;
       }
+      setSkipped((ids) => [result.id, ...ids].slice(0, 50));
       setImages(prepared);
       setSource("Email");
       const details = [result.subject, result.text].filter(Boolean).join("\n\n").slice(0, 4000);
@@ -218,7 +237,7 @@ export function CompletedWorkView({ workspaceId, actor, canEdit, roster, tasks, 
     void run("Analyzing images…", () => analyzeDraft(notes, source, images));
   }
 
-  async function analyzeDraft(notes: string, source: CompletionSource, images: CompressedImageResult[]) {
+  async function analyzeDraft(notes: string, source: CompletionSource, images: ArtworkPreview[]) {
       const token = await getAuthToken();
       if (!token) throw new Error("Sign in again to analyze images.");
       const note = notes.trim().toLowerCase();
@@ -230,7 +249,7 @@ export function CompletedWorkView({ workspaceId, actor, canEdit, roster, tasks, 
       const response = await fetch("/api/ai/completed-work", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ notes: `${source}: ${notes}`, projects, images: images.map(({ contentBase64, mimeType }) => ({ data: contentBase64, mimeType })) }),
+        body: JSON.stringify({ notes: [source, pdfDescription(images), notes].filter(Boolean).join("\n").slice(0, 4000), projects, images: images.map(({ contentBase64, mimeType }) => ({ data: contentBase64, mimeType })) }),
       });
       const result = await response.json().catch(() => null);
       if (!response.ok || !result) throw new Error(result?.error || "Analysis could not finish. You can fill the details and save manually.");
@@ -251,11 +270,11 @@ export function CompletedWorkView({ workspaceId, actor, canEdit, roster, tasks, 
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (!canEdit || !catalog || !images.length) return;
+    if (busy || !canEdit || !catalog || !images.length) return;
     void run("Saving final work…", async () => {
       await saveFinalWork(workspaceId, operationId, {
-        existing, name, brand, category, images, source, completedOn,
-        notes: [notes.trim() && `Request notes\n${notes.trim()}`, summary.trim() && `Final work\n${summary.trim()}`].filter(Boolean).join("\n\n"),
+        existing, name, brand, category, images: images.map(({ pdf, ...preview }) => preview), source, completedOn,
+        notes: [pdfDescription(images), notes.trim() && `Request notes\n${notes.trim()}`, summary.trim() && `Final work\n${summary.trim()}`].filter(Boolean).join("\n\n"),
         resources: resources.split("\n").map((line) => line.trim()).filter(Boolean),
       }, actor);
       setMonth(completedOn.slice(0, 7));
@@ -329,7 +348,7 @@ export function CompletedWorkView({ workspaceId, actor, canEdit, roster, tasks, 
                 }}>Skip this draft</button>}
               </div>
               {!emptyDraft && !imported && <small className="social-muted">Finish the current draft before importing.</small>}
-              <small className="social-muted">Checks the latest 50 matching emails from 7 days. Gemini analyzes the notes and previews. Review before saving. Originals stay in Gmail.</small>
+              <small className="social-muted">Checks the latest 50 matching emails from 7 days. Gemini analyzes the notes and previews. Review before saving. Originals stay in Gmail. Up to 20 MB per email, with a 4 MB limit per image and 12 MB for all images.</small>
             </div>}
             <div className="social-form-grid">
               <label>How the request arrived<select value={source} onChange={(event) => setSource(event.target.value as CompletionSource)}>
@@ -338,19 +357,45 @@ export function CompletedWorkView({ workspaceId, actor, canEdit, roster, tasks, 
               <label>Completion date<input required type="date" max={today} value={completedOn} onChange={(event) => setCompletedOn(event.target.value)} /></label>
             </div>
             <label>Request notes<textarea rows={3} maxLength={4000} placeholder="Paste the WhatsApp brief or type what was requested." value={notes} onChange={(event) => setNotes(event.target.value)} /></label>
-            <label>Final images<input type="file" accept="image/png,image/jpeg,image/webp" multiple onChange={(event) => {
+            <label>Final artwork<input type="file" accept="application/pdf,.pdf,image/png,image/jpeg,image/webp" multiple onChange={(event) => {
               const files = [...(event.target.files ?? [])];
               event.target.value = "";
               if (files.length) addImages(files);
             }} /></label>
-            <small className="social-muted">Up to four PNG, JPEG or WebP files. The app stores compressed previews.</small>
-            {images.length > 0 && <div className="flex flex-wrap gap-2.5">
-              {images.map((image, index) => <div key={index} className="relative w-24">
-                <img src={image.dataUrl} alt={image.fileName} title={image.fileName} className="h-20 w-24 rounded-md bg-stone-100 object-contain" />
+            <small className="social-muted">PDF, PNG, JPEG or WebP. Up to four compressed previews. For a PDF up to 20 MB, choose the pages for analysis and saving below.</small>
+            {images.some(image => image.pdf) && <small className="whitespace-pre-line break-words">{pdfDescription(images)}</small>}
+            {images.length > 0 && <div className="grid grid-cols-2 gap-3">
+              {images.map((image, index) => <div key={index} className="relative min-w-0">
+                <button type="button" className="w-full" aria-label={`Enlarge ${image.fileName}`}
+                  onClick={() => { setEnlarged(image); zoom.current?.showModal(); }}>
+                  <img src={image.dataUrl} alt={image.fileName} className="h-32 w-full rounded-md bg-stone-100 object-contain" />
+                </button>
+                {image.pdf && <label className="mt-1">Page {image.pdf.page} of {image.pdf.pageCount}
+                  {image.pdf.pageCount > 500 ? <input type="number" key={image.pdf.page} aria-label={`Page for preview ${index + 1}`}
+                    min={1} max={image.pdf.pageCount} defaultValue={image.pdf.page}
+                    onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }}
+                    onBlur={event => {
+                      const next = event.target.valueAsNumber;
+                      event.target.value = String(image.pdf!.page);
+                      if (Number.isInteger(next) && next > 0 && next <= image.pdf!.pageCount) choosePage(index, next);
+                    }} /> : image.pdf.pageCount > 1 && <select aria-label={`Page for preview ${index + 1}`} value={image.pdf.page}
+                    onChange={event => choosePage(index, Number(event.target.value))}>
+                    {Array.from({ length: image.pdf.pageCount }, (_, n) => n + 1).map(page =>
+                        <option key={page} value={page} disabled={images.some((item, i) => i !== index &&
+                          item.pdf?.original === image.pdf?.original && item.pdf?.page === page)}>Page {page}</option>)}
+                  </select>}
+                </label>}
                 <button type="button" aria-label={`Remove ${image.fileName}`} className="absolute right-0 top-0"
                   onClick={() => { setImages((items) => items.filter((_, itemIndex) => itemIndex !== index)); setMatch(""); }}><X size={14} /></button>
               </div>)}
             </div>}
+            <dialog ref={zoom} onClose={() => setEnlarged(null)} aria-label="Artwork preview" className="m-auto max-w-[95vw] rounded-xl p-3 backdrop:bg-black/60">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="break-all text-sm">{enlarged?.fileName}</span>
+                <button type="button" aria-label="Close preview" onClick={() => zoom.current?.close()}><X size={18} /></button>
+              </div>
+              {enlarged && <img src={enlarged.dataUrl} alt={enlarged.fileName} className="max-h-[80vh] max-w-full object-contain" />}
+            </dialog>
             <div><button type="button" disabled={!images.length} onClick={analyze}><Sparkles size={16} /> Analyze with Gemini</button></div>
             {match && <p className="social-summary social-today">{match}</p>}
             <label>Save to<select value={target} onChange={(event) => selectProject(event.target.value)}>

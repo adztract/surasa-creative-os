@@ -1,9 +1,9 @@
-import { MAX_FINAL_IMAGES } from "../src/archive/model.ts";
+import { MAX_FINAL_IMAGES, MAX_PDF_BYTES } from "../src/archive/model.ts";
 
 const gmailBase = "https://gmail.googleapis.com/gmail/v1/users/me";
 const maxFileBytes = 4 * 1024 * 1024;
-const maxTotalBytes = 12 * 1024 * 1024;
-const supportedMimeTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+const maxImageTotal = 12 * 1024 * 1024;
+const supportedMimeTypes = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
 
 interface MessageBody {
   size?: number;
@@ -69,7 +69,7 @@ function collectParts(part: MessagePart): MessagePart[] {
 }
 
 async function requestJson<T>(url: string, init: RequestInit, request: typeof fetch): Promise<T> {
-  const response = await request(url, { ...init, signal: AbortSignal.timeout(15_000) });
+  const response = await request(url, { ...init, signal: AbortSignal.timeout(35_000) });
   if (response.status === 401) throw new GmailArtworkError(401, "Gmail access expired. Connect the artwork inbox again.");
   if (response.status === 403) throw new GmailArtworkError(403, "Check Gmail API access and allow read-only access to the artwork inbox.");
   if (!response.ok) throw new GmailArtworkError(502, "Gmail could not be read. Check the inbox authorization.");
@@ -78,7 +78,6 @@ async function requestJson<T>(url: string, init: RequestInit, request: typeof fe
 
 export interface GmailScanOptions {
   skipIds?: readonly string[];
-
 }
 
 export async function readLatestGmailArtwork(config: GmailArtworkConfig, request = fetch, options: GmailScanOptions = {}) {
@@ -144,27 +143,36 @@ export async function readGmailWithToken(config: GmailInbox, accessToken: string
   }
 
   const parts = collectParts(root);
-  const attachments = parts.filter((part) => part.filename && !/^inline\b/i.test(header(part, "content-disposition")));
+  const attachments = parts.filter((part) => part.filename && (part.mimeType === "application/pdf" || !/^inline\b/i.test(header(part, "content-disposition"))));
   if (!attachments.length || attachments.length > MAX_FINAL_IMAGES
     || attachments.some((part) => !supportedMimeTypes.has(part.mimeType ?? ""))) {
-    throw new GmailArtworkError(422, "Send one to four PNG, JPEG or WebP attachments to import this message.");
+    throw new GmailArtworkError(422, "Send one to four PDF, PNG, JPEG or WebP attachments to import this message.");
   }
-  const sizes = attachments.map(({ body }) => body?.size ?? 0);
-  if (sizes.some((size) => !Number.isInteger(size) || size < 1 || size > maxFileBytes)
-    || sizes.reduce((sum, size) => sum + size, 0) > maxTotalBytes) {
-    throw new GmailArtworkError(422, "Use images up to 4 MB each and 12 MB total. Original files remain in Gmail.");
+  const maxFor = (part: MessagePart) => part.mimeType === "application/pdf" ? MAX_PDF_BYTES : maxFileBytes;
+  let total = 0;
+  let rasterTotal = 0;
+  for (const part of attachments) {
+    const size = part.body?.size ?? 0;
+    total += size;
+    if (part.mimeType !== "application/pdf") rasterTotal += size;
+    if (!Number.isSafeInteger(size) || size < 1 || size > maxFor(part) || total > MAX_PDF_BYTES || rasterTotal > maxImageTotal) {
+      throw new GmailArtworkError(422, "Use up to 20 MB total. Images are limited to 4 MB each and 12 MB combined.");
+    }
   }
   const images = await Promise.all(attachments.map(async (part) => {
     const body = part.body!;
     const attachment = body.attachmentId
       ? await gmail<MessageBody>(`/messages/${id}/attachments/${encodeURIComponent(body.attachmentId)}`)
       : body;
-    if (!attachment.data || attachment.data.length > Math.ceil(maxFileBytes / 3) * 4
+    if (!attachment.data || attachment.data.length > Math.ceil(body.size! / 3) * 4
       || !/^[A-Za-z0-9_-]+={0,2}$/.test(attachment.data)) {
       throw new GmailArtworkError(422, "An attachment was missing or invalid.");
     }
     const bytes = Buffer.from(attachment.data, "base64url");
     if (bytes.length !== body.size) throw new GmailArtworkError(422, "An attachment size did not match.");
+    if (part.mimeType === "application/pdf" && !bytes.subarray(0, 5).equals(Buffer.from("%PDF-"))) {
+      throw new GmailArtworkError(422, "The attached file does not have a PDF header.");
+    }
     return { name: part.filename!.slice(0, 180), mimeType: part.mimeType!, data: bytes.toString("base64") };
   }));
   const plainText = parts.find((part) => part.mimeType === "text/plain" && !part.filename)?.body?.data;

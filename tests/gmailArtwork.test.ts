@@ -2,6 +2,8 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { gmailArtworkFailure, readGmailArtworkConfig, readLatestGmailArtwork, readGmailWithToken, readGmailInbox } from "../server/gmailArtwork.ts";
 
+import { MAX_PDF_BYTES, previewPages } from "../src/archive/model.ts";
+
 const config = {
   mailbox: "artwork@example.test",
   sender: "designer@example.test",
@@ -11,7 +13,7 @@ const config = {
 };
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
-function fakeGmail({ account = config.mailbox, sender = config.sender, size = png.length } = {}) {
+function fakeGmail({ account = config.mailbox, sender = config.sender, bytes = png, size = png.length, mimeType = "image/png", filename = "label.png" } = {}) {
   const requests: string[] = [];
   const request: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
@@ -19,14 +21,14 @@ function fakeGmail({ account = config.mailbox, sender = config.sender, size = pn
     if (url.hostname === "oauth2.googleapis.com") return Response.json({ access_token: "test" });
     assert.deepEqual(init?.headers, { Authorization: "Bearer test" });
     if (url.pathname.endsWith("/profile")) return Response.json({ emailAddress: account });
-    if (url.pathname.includes("/attachments/")) return Response.json({ data: png.toString("base64url") });
+    if (url.pathname.includes("/attachments/")) return Response.json({ data: bytes.toString("base64url") });
     if (url.searchParams.get("format") === "full") return Response.json({
       labelIds: ["INBOX"],
       payload: {
         headers: [{ name: "From", value: `Designer <${sender}>` }, { name: "Subject", value: "Pearly Feeds label" }],
         parts: [
           { mimeType: "text/plain", body: { data: Buffer.from("Final artwork").toString("base64url") } },
-          { mimeType: "image/png", filename: "label.png", body: { size, attachmentId: "asset" } },
+          { mimeType, filename, body: { size, attachmentId: "asset" } },
           { mimeType: "image/png", filename: "signature.png", headers: [{ name: "Content-Disposition", value: "inline" }] },
         ],
       },
@@ -117,4 +119,47 @@ test("a message with multiple senders or failed domain authentication never reac
     }), (error) => gmailArtworkFailure(error).status === 403);
     assert.ok(!requests.some((path) => path.includes("/attachments/")));
   }
+});
+
+test("imports PDF artwork above the image limit without including the inline signature", async () => {
+  const bytes = Buffer.alloc(15 * 1024 * 1024, 32);
+  bytes.write("%PDF-1.7");
+  const { request } = fakeGmail({ bytes, size: bytes.length, mimeType: "application/pdf", filename: "catalogue.pdf" });
+  const result = await readGmailWithToken(config, "test", request);
+  assert.equal(result.images.length, 1);
+  const [file] = result.images;
+  assert.equal(file.mimeType, "application/pdf");
+  assert.equal(file.name, "catalogue.pdf");
+  assert.ok(Buffer.from(file.data, "base64").equals(bytes));
+});
+
+test("rejects an oversized PDF before transfer and validates the PDF header after transfer", async () => {
+  for (const size of [MAX_PDF_BYTES + 1, png.length]) {
+    const { request, requests } = fakeGmail({ size, mimeType: "application/pdf", filename: "bad.pdf" });
+    await assert.rejects(readGmailWithToken(config, "test", request), error => gmailArtworkFailure(error).status === 422);
+    assert.equal(requests.some(path => path.includes("/attachments/")), size === png.length);
+  }
+});
+
+test("the combined PDF and image budget is enforced before any download", async () => {
+  const { request, requests } = fakeGmail({ size: MAX_PDF_BYTES, mimeType: "application/pdf", filename: "catalogue.pdf" });
+  await assert.rejects(readGmailWithToken(config, "test", async (input, init) => {
+    const response = await request(input, init);
+    if (!String(input).includes("format=full")) return response;
+    const msg = await response.json();
+    msg.payload.parts.push({ mimeType: "image/png", filename: "logo.png", body: { size: png.length, attachmentId: "logo" } });
+    return Response.json(msg);
+  }), error => gmailArtworkFailure(error).status === 422);
+  assert.ok(!requests.some(path => path.includes("/attachments/")));
+});
+
+test("selects representative pages within the available preview slots", () => {
+  assert.deepEqual(previewPages(1, 4), [1]);
+  assert.deepEqual(previewPages(2, 4), [1, 2]);
+  assert.deepEqual(previewPages(8, 8), [1, 3, 6, 8]);
+  assert.deepEqual(previewPages(13, 4), [1, 5, 9, 13]);
+  assert.deepEqual(previewPages(13, 2), [1, 13]);
+  assert.deepEqual(previewPages(13, 1), [1]);
+  assert.throws(() => previewPages(0, 2));
+  assert.throws(() => previewPages(3, 0));
 });
