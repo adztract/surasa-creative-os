@@ -1,4 +1,4 @@
-import { gmailArtworkFailure, readGmailArtworkConfig, readLatestGmailArtwork } from "./server/gmailArtwork.ts";
+import { gmailArtworkFailure, readGmailArtworkConfig, readLatestGmailArtwork, readGmailInbox, readGmailWithToken } from "./server/gmailArtwork.ts";
 import { analyzeArchive, readArchiveAnalysisInput } from "./server/archiveAnalysis.ts";
 import "dotenv/config";
 import express from "express";
@@ -352,14 +352,23 @@ async function startServer() {
       res.status(authorized.status).json({ error: authorized.message });
       return;
     }
-    const gmail = readGmailArtworkConfig(process.env);
-    if (!gmail) {
-      res.status(503).json({ error: "The dedicated Gmail inbox has not been configured." });
+    res.set("Cache-Control", "private, no-store");
+    const inbox = readGmailInbox(process.env);
+    if (!inbox) {
+      res.status(503).json({ error: "Set the artwork mailbox and approved sender in the app’s server settings." });
       return;
     }
-    res.set("Cache-Control", "no-store");
+    const gmail = readGmailArtworkConfig(process.env);
+    if (req.body?.action === "connection") {
+      res.json({ ...inbox, serverConnected: !!gmail, clientId: process.env.GMAIL_ARTWORK_CLIENT_ID?.trim() || "" });
+      return;
+    }
+    const skipIds: string[] = Array.isArray(req.body?.skipIds)
+      ? req.body.skipIds.filter((id: unknown) => typeof id === "string" && /^[a-zA-Z0-9_-]{1,96}$/.test(id)).slice(0, 500) : [];
+    const accessToken = typeof req.body?.accessToken === "string" ? req.body.accessToken : "";
     try {
-      res.json(await readLatestGmailArtwork(gmail));
+      res.json(gmail ? await readLatestGmailArtwork(gmail, fetch, { skipIds })
+        : await readGmailWithToken(inbox, accessToken, fetch, { skipIds }));
     } catch (error) {
       const failure = gmailArtworkFailure(error);
       res.status(failure.status).json({ error: failure.message });

@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { Archive, FilePlus2, Sparkles, X } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Archive, FilePlus2, Mail, Sparkles, X } from "lucide-react";
 import type { TaskFormInput } from "../services/operationsDb";
 import type { ActorIdentity } from "../services/workspaceDb";
 import { DELIVERABLE_TYPES, type DeliverableType, type Project, type RosterEntry, type WorkspaceId, type WorkspaceTask } from "../types";
@@ -7,6 +7,10 @@ import { formatColomboDateShort, getColomboTodayDateStr } from "../utils/colombo
 import { compressAndValidateImageFile, type CompressedImageResult } from "../utils/imageCompressor";
 import { saveFinalWork, subscribeToArchiveCatalog, type CatalogProject } from "./db";
 import { COMPLETION_SOURCES, MAX_FINAL_IMAGES, type CompletionSource } from "./model";
+import {
+  MailError, authorizeInbox, mailRequest, prepareGoogleSignIn, watchGmailReceipts,
+  type MailArtwork, type MailConnection,
+} from "./gmailConnection";
 import "../social/social.css";
 
 interface Props {
@@ -41,11 +45,53 @@ export function CompletedWorkView({ workspaceId, actor, canEdit, roster, tasks, 
   const [category, setCategory] = useState<DeliverableType>("Print");
   const [target, setTarget] = useState("");
   const [match, setMatch] = useState("");
-  const [operationId, setOperationId] = useState(() => crypto.randomUUID());
+  const [operationId, setOperationId] = useState<string>(() => crypto.randomUUID());
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [request, setRequest] = useState<{ project: Project; details: string; recipient: string; dueDate: string } | null>(null);
+
+  const ownerInbox = canEdit && workspaceId === "surasa-primary" && roster.some((person) =>
+    person.email === actor.email && person.role === "owner" && person.status === "active");
+  const [connection, setConnection] = useState<MailConnection | null>(null);
+  const [mailStatus, setMailStatus] = useState("Loading artwork inbox…");
+  const [retry, setRetry] = useState(0);
+  const [checking, setChecking] = useState(false);
+  const [connected, setConnected] = useState(false);
+  const [receipts, setReceipts] = useState<string[] | null>(null);
+  const [skipped, setSkipped] = useState<string[]>([]);
+  const session = useRef("");
+  const mailLock = useRef(false);
+  const authRef = useRef(getAuthToken);
+  useEffect(() => { authRef.current = getAuthToken; }, [getAuthToken]);
+  const imported = operationId.startsWith("gmail-");
+  const emptyDraft = !imported && !images.length && !notes && !summary && !resources && !target && !name && !brand
+    && (source === "WhatsApp" || source === "Email") && category === "Print" && completedOn === today;
+  useEffect(() => {
+    if (!ownerInbox) return;
+    let current = true;
+    setConnection(null);
+    setReceipts(null);
+    setConnected(false);
+    setMailStatus("Loading artwork inbox…");
+    const stop = watchGmailReceipts(setReceipts, () => {
+      setReceipts(null);
+      setMailStatus("Could not check earlier imports. Retry this connection.");
+    });
+    void (async () => {
+      const setup = await mailRequest<MailConnection>(authRef.current, { action: "connection" });
+      if (!current) return;
+      if (!setup.serverConnected) {
+        if (!setup.clientId) throw new Error("The Gmail OAuth client is not configured.");
+        await prepareGoogleSignIn();
+      }
+      if (!current) return;
+      setConnection(setup);
+      setConnected(setup.serverConnected);
+      setMailStatus(setup.serverConnected ? "Ready to check for artwork." : "Use the dedicated inbox for read-only access.");
+    })().catch((failure) => { if (current) setMailStatus(errorMessage(failure, "Could not load the artwork inbox.")); });
+    return () => { current = false; stop(); session.current = ""; };
+  }, [ownerInbox, actor.uid, retry]);
 
   useEffect(() => subscribeToArchiveCatalog(workspaceId, setCatalog, (failure) => {
     setCatalogError(errorMessage(failure, "Could not load this workspace."));
@@ -82,16 +128,37 @@ export function CompletedWorkView({ workspaceId, actor, canEdit, roster, tasks, 
     });
   }
 
-  function importGmail() {
-    void run("Importing Gmail artwork…", async () => {
-      const token = await getAuthToken();
-      if (!token) throw new Error("Sign in again to import artwork.");
-      const response = await fetch("/api/completed-work/import-gmail", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const result = await response.json().catch(() => null);
-      if (!response.ok || !result) throw new Error(result?.error || "Gmail could not be imported.");
+  function importGmail(automatic = false) {
+    if (!ownerInbox || !connection || !receipts || !emptyDraft || busy || mailLock.current) return;
+    mailLock.current = true;
+    void run(connected ? "Checking inbox…" : "Connecting Gmail…", async () => {
+      let result: MailArtwork;
+      try {
+        if (!connection.serverConnected && !session.current) {
+          if (automatic) return;
+          session.current = await authorizeInbox(connection);
+        }
+        setBusy("Checking inbox…");
+        result = await mailRequest<MailArtwork>(getAuthToken, {
+          accessToken: session.current, skipIds: [...new Set([...skipped, ...receipts])],
+        });
+        setConnected(true);
+        setChecking(true);
+        setMailStatus("Artwork received. Automatic checks pause during review.");
+      } catch (failure) {
+        if (failure instanceof MailError && failure.status === 404) {
+          setConnected(true);
+          setChecking(true);
+          setMailStatus("No new artwork. Checking every minute while this page is open and the form is empty.");
+          return;
+        }
+        setChecking(false);
+        session.current = "";
+        setConnected(connection.serverConnected);
+        setMailStatus("Checks paused. Reconnect or try again.");
+        throw failure;
+      }
+      setSkipped((ids) => [result.id, ...ids].slice(0, 50));
       const prepared: CompressedImageResult[] = [];
       for (const image of result.images) {
         const bytes = Uint8Array.from(atob(image.data), (character) => character.charCodeAt(0));
@@ -100,24 +167,58 @@ export function CompletedWorkView({ workspaceId, actor, canEdit, roster, tasks, 
       }
       setImages(prepared);
       setSource("Email");
-      setNotes([result.subject, result.text].filter(Boolean).join("\n\n").slice(0, 4000));
+      const details = [result.subject, result.text].filter(Boolean).join("\n\n").slice(0, 4000);
+      setNotes(details);
       setOperationId(`gmail-${result.id}`);
       setMatch("");
-      setNotice("Gmail artwork loaded. Analyze the images and confirm the project before saving.");
-    });
+      setNotice("Artwork loaded. Check the project details before saving.");
+      setBusy("Analyzing with Gemini…");
+      await analyzeDraft(details, "Email", prepared);
+    }).finally(() => { mailLock.current = false; });
+  }
+
+  // Keep pending work intact. A timer never opens an account chooser or commits a project.
+  useEffect(() => {
+    if (!ownerInbox || !checking || !connected || busy || !catalog || !receipts || !emptyDraft) return;
+    const timer = window.setTimeout(() => {
+      if (document.visibilityState === "visible") importGmail(true);
+    }, 60_000);
+    const resume = () => {
+      if (document.visibilityState === "visible" && !mailLock.current) importGmail(true);
+    };
+    document.addEventListener("visibilitychange", resume);
+    return () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange", resume); };
+  }, [checking, connected, busy, emptyDraft, catalog, receipts, ownerInbox, skipped, connection]);
+
+  function resetDraft() {
+    setImages([]);
+    setNotes("");
+    setSummary("");
+    setResources("");
+    setName("");
+    setBrand("");
+    setTarget("");
+    setMatch("");
+    setCategory("Print");
+    setSource("WhatsApp");
+    setCompletedOn(today);
+    setOperationId(crypto.randomUUID());
   }
 
   function selectProject(projectId: string) {
     setTarget(projectId);
     const previous = catalog?.find(({ project }) => project.id === projectId)?.completion;
     if (previous) {
-      setCompletedOn(previous.completedOn);
+      if (!imported && source !== "Email") setCompletedOn(previous.completedOn);
       setResources((current) => current || previous.resources.join("\n"));
     }
   }
 
   function analyze() {
-    void run("Analyzing images…", async () => {
+    void run("Analyzing images…", () => analyzeDraft(notes, source, images));
+  }
+
+  async function analyzeDraft(notes: string, source: CompletionSource, images: CompressedImageResult[]) {
       const token = await getAuthToken();
       if (!token) throw new Error("Sign in again to analyze images.");
       const note = notes.trim().toLowerCase();
@@ -134,7 +235,8 @@ export function CompletedWorkView({ workspaceId, actor, canEdit, roster, tasks, 
       const result = await response.json().catch(() => null);
       if (!response.ok || !result) throw new Error(result?.error || "Analysis could not finish. You can fill the details and save manually.");
       const candidate = catalog?.find(({ project }) => project.id === result.projectId);
-      selectProject(candidate?.project.id ?? "");
+      if (source === "Email") setTarget(candidate?.project.id ?? "");
+      else selectProject(candidate?.project.id ?? "");
       setName(result.name ?? "");
       setBrand(result.brand ?? "");
       setCategory(DELIVERABLE_TYPES.find((type) => type === result.category) ?? "Print");
@@ -145,7 +247,6 @@ export function CompletedWorkView({ workspaceId, actor, canEdit, roster, tasks, 
       ])].join("\n").slice(0, 1200));
       setMatch(candidate ? `Suggested match: ${candidate.project.name}. ${result.reason}`
         : `Suggested destination: new project. ${result.reason}`);
-    });
   }
 
   function submit(event: FormEvent) {
@@ -158,15 +259,10 @@ export function CompletedWorkView({ workspaceId, actor, canEdit, roster, tasks, 
         resources: resources.split("\n").map((line) => line.trim()).filter(Boolean),
       }, actor);
       setMonth(completedOn.slice(0, 7));
-      setImages([]);
-      setNotes("");
-      setSummary("");
-      setResources("");
-      setName("");
-      setBrand("");
-      setTarget("");
-      setMatch("");
-      setOperationId(crypto.randomUUID());
+      if (imported) {
+        setMailStatus(checking ? "Waiting for the next artwork email." : "Checks paused.");
+      }
+      resetDraft();
       setNotice("Final work saved to Projects.");
     });
   }
@@ -205,9 +301,36 @@ export function CompletedWorkView({ workspaceId, actor, canEdit, roster, tasks, 
         <div className="social-panel-heading"><h2>Log final work</h2><Archive size={19} /></div>
         <form className="social-form" onSubmit={submit}>
           <fieldset disabled={!!busy || !catalog}>
-            {roster.some((person) => person.email === actor.email && person.role === "owner" && person.status === "active")
-              && <div><button type="button" disabled={images.length > 0 || Boolean(notes || summary || resources || target || name || brand)}
-                onClick={importGmail}><FilePlus2 size={16} /> Import latest Gmail artwork</button></div>}
+            {ownerInbox && <div className="rounded-xl border border-stone-200 bg-stone-50 p-3 grid gap-2">
+              <div className="flex items-center gap-2"><Mail size={16} /><strong className="text-sm">Gmail artwork</strong></div>
+              {connection && <small className="break-all">{connection.sender} → {connection.mailbox}</small>}
+              <small role="status" className="social-muted">{busy || mailStatus}</small>
+              <div className="flex flex-wrap gap-2">
+                {connection && receipts ? <>
+                  <button type="button" disabled={!emptyDraft} onClick={() => importGmail()}>
+                    {connected ? "Check now" : "Connect Gmail & import"}
+                  </button>
+                  {connected && <button type="button" onClick={() => {
+                    setChecking(!checking);
+                    setMailStatus(checking ? "Checks paused." : "Checking every minute when this form is empty.");
+                  }}>{checking ? "Pause checks" : "Resume checks"}</button>}
+                  {connected && !connection.serverConnected && <button type="button" onClick={() => {
+                    session.current = "";
+                    setConnected(false);
+                    setChecking(false);
+                    setMailStatus("Disconnected for this session.");
+                  }}>Disconnect</button>}
+                </> : !mailStatus.startsWith("Loading") && <button type="button" onClick={() => setRetry((n) => n + 1)}>Retry</button>}
+                {imported && <button type="button" onClick={() => {
+                  resetDraft();
+                  setNotice("");
+                  setError("");
+                  setMailStatus("Skipped for this session. The original stays in Gmail.");
+                }}>Skip this draft</button>}
+              </div>
+              {!emptyDraft && !imported && <small className="social-muted">Finish the current draft before importing.</small>}
+              <small className="social-muted">Checks the latest 50 matching emails from 7 days. Gemini analyzes the notes and previews. Review before saving. Originals stay in Gmail.</small>
+            </div>}
             <div className="social-form-grid">
               <label>How the request arrived<select value={source} onChange={(event) => setSource(event.target.value as CompletionSource)}>
                 {COMPLETION_SOURCES.map((item) => <option key={item}>{item}</option>)}

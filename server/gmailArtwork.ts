@@ -24,9 +24,12 @@ interface MailMessage {
   labelIds?: string[];
 }
 
-export interface GmailArtworkConfig {
+export interface GmailInbox {
   mailbox: string;
   sender: string;
+}
+
+export interface GmailArtworkConfig extends GmailInbox {
   clientId: string;
   clientSecret: string;
   refreshToken: string;
@@ -41,16 +44,20 @@ class GmailArtworkError extends Error {
   }
 }
 
-export function readGmailArtworkConfig(env: NodeJS.ProcessEnv): GmailArtworkConfig | null {
+export function readGmailInbox(env: NodeJS.ProcessEnv): GmailInbox | null {
   const mailbox = env.GMAIL_ARTWORK_MAILBOX?.trim().toLowerCase();
   const sender = env.GMAIL_ARTWORK_SENDER?.trim().toLowerCase();
+  const emailPattern = /^[a-z0-9_.+%-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
+  return mailbox && sender && emailPattern.test(mailbox) && emailPattern.test(sender) ? { mailbox, sender } : null;
+}
+
+export function readGmailArtworkConfig(env: NodeJS.ProcessEnv): GmailArtworkConfig | null {
+  const inbox = readGmailInbox(env);
   const clientId = env.GMAIL_ARTWORK_CLIENT_ID?.trim();
   const clientSecret = env.GMAIL_ARTWORK_CLIENT_SECRET?.trim();
   const refreshToken = env.GMAIL_ARTWORK_REFRESH_TOKEN?.trim();
-  const emailPattern = /^[a-z0-9_.+%-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
-  if (!mailbox || !sender || !emailPattern.test(mailbox) || !emailPattern.test(sender)
-    || !clientId || !clientSecret || !refreshToken) return null;
-  return { mailbox, sender, clientId, clientSecret, refreshToken };
+  return inbox && clientId && clientSecret && refreshToken
+    ? { ...inbox, clientId, clientSecret, refreshToken } : null;
 }
 
 function header(part: MessagePart, name: string) {
@@ -63,11 +70,18 @@ function collectParts(part: MessagePart): MessagePart[] {
 
 async function requestJson<T>(url: string, init: RequestInit, request: typeof fetch): Promise<T> {
   const response = await request(url, { ...init, signal: AbortSignal.timeout(15_000) });
+  if (response.status === 401) throw new GmailArtworkError(401, "Gmail access expired. Connect the artwork inbox again.");
+  if (response.status === 403) throw new GmailArtworkError(403, "Check Gmail API access and allow read-only access to the artwork inbox.");
   if (!response.ok) throw new GmailArtworkError(502, "Gmail could not be read. Check the inbox authorization.");
   return await response.json() as T;
 }
 
-export async function readLatestGmailArtwork(config: GmailArtworkConfig, request = fetch) {
+export interface GmailScanOptions {
+  skipIds?: readonly string[];
+
+}
+
+export async function readLatestGmailArtwork(config: GmailArtworkConfig, request = fetch, options: GmailScanOptions = {}) {
   const token = await requestJson<{ access_token?: string }>("https://oauth2.googleapis.com/token", {
     method: "POST",
     body: new URLSearchParams({
@@ -78,35 +92,56 @@ export async function readLatestGmailArtwork(config: GmailArtworkConfig, request
     }),
   }, request);
   if (!token.access_token) throw new GmailArtworkError(502, "Gmail did not return an access token.");
+  return readGmailWithToken(config, token.access_token, request, options);
+}
+
+function canonicalMailbox(value: string) {
+  const normal = value.toLowerCase();
+  return normal.endsWith("@gmail.com") ? normal.split("@")[0].replaceAll(".", "") + "@gmail.com" : normal;
+}
+
+export async function readGmailWithToken(config: GmailInbox, accessToken: string, request = fetch, options: GmailScanOptions = {}) {
+  if (!accessToken || accessToken.length > 8192 || /\s/.test(accessToken)) {
+    throw new GmailArtworkError(401, "Connect the dedicated Gmail inbox first.");
+  }
   function gmail<T>(endpoint: string) {
     return requestJson<T>(gmailBase + endpoint, {
-      headers: { Authorization: `Bearer ${token.access_token}` },
+      headers: { Authorization: `Bearer ${accessToken}` },
     }, request);
   }
 
   const profile = await gmail<{ emailAddress?: string }>("/profile");
-  if (profile.emailAddress?.toLowerCase() !== config.mailbox) {
+  if (!profile.emailAddress || canonicalMailbox(profile.emailAddress) !== canonicalMailbox(config.mailbox)) {
     throw new GmailArtworkError(503, "The connected Google account is not the configured artwork inbox.");
   }
 
   const query = new URLSearchParams({
     q: `from:${config.sender} has:attachment newer_than:7d`,
     labelIds: "INBOX",
-    maxResults: "1",
+    maxResults: "50",
   });
   const listing = await gmail<{ messages?: Array<{ id: string }> }>(`/messages?${query}`);
-  const id = listing.messages?.[0]?.id;
-  if (!id || !/^[a-zA-Z0-9_-]{1,96}$/.test(id)) {
-    throw new GmailArtworkError(404, "No matching artwork email was found in the last seven days.");
+  let id = "";
+  for (const entry of listing.messages ?? []) {
+    if (!/^[a-zA-Z0-9_-]{1,96}$/.test(entry.id) || options.skipIds?.includes(entry.id)) continue;
+    id = entry.id;
+    break;
   }
+  if (!id) throw new GmailArtworkError(404, "No new artwork in the latest 50 matching emails from the last seven days.");
   const message = await gmail<MailMessage>(`/messages/${id}?format=full`);
   const root = message.payload;
   if (!root || !message.labelIds?.includes("INBOX")) {
     throw new GmailArtworkError(404, "The artwork email is no longer in the inbox.");
   }
   const from = header(root, "from").trim().toLowerCase();
-  const sender = from.match(/<([^<>]+)>\s*$/)?.[1] ?? from;
-  if (sender !== config.sender) throw new GmailArtworkError(403, "This email does not match the configured sender.");
+  const sender = from.match(/^(?:"[^"]*"|[^<>,"]*)\s*<([^<>]+)>$/)?.[1] ?? from;
+  if (root.headers?.filter((field) => field.name.toLowerCase() === "from").length !== 1 || sender !== config.sender) throw new GmailArtworkError(403, "This email does not match the configured sender.");
+
+  const auth = (root.headers ?? []).find(({ name, value }) =>
+    name.toLowerCase() === "authentication-results" && /^mx\.google\.com[;\s]/i.test(value.trim()))?.value;
+  if (auth && /\bdmarc=fail\b/i.test(auth)) {
+    throw new GmailArtworkError(403, "Gmail could not authenticate the sender.");
+  }
 
   const parts = collectParts(root);
   const attachments = parts.filter((part) => part.filename && !/^inline\b/i.test(header(part, "content-disposition")));
