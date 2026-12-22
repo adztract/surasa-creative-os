@@ -1,3 +1,4 @@
+import { analyzeArchive, readArchiveAnalysisInput } from "./server/archiveAnalysis.ts";
 import "dotenv/config";
 import express from "express";
 import type { Request, Response } from "express";
@@ -252,7 +253,9 @@ async function tryBootstrapInitialOwner(params: {
 async function startServer() {
   const app = express();
   app.disable("x-powered-by");
-  app.use(express.json({ limit: "96kb" }));
+  const archiveJson = express.json({ limit: "2mb" });
+  const defaultJson = express.json({ limit: "96kb" });
+  app.use((req, res, next) => (req.path === "/api/ai/completed-work" ? archiveJson : defaultJson)(req, res, next));
 
   const firebaseConfigPath = path.resolve(__dirname, "firebase-applet-config.json");
   const firebaseConfig = loadFirebaseAppletConfig(firebaseConfigPath);
@@ -335,6 +338,35 @@ async function startServer() {
       databaseId: firebaseConfig?.firestoreDatabaseId,
       message: authResult.message,
     });
+  });
+
+  app.post("/api/ai/completed-work", async (req: Request, res: Response) => {
+    const authorized = await authorizeWorkspaceRequest({
+      authHeader: req.headers.authorization,
+      requiredRoles: ["owner", "editor"],
+      config: firebaseConfig,
+      verifyIdToken,
+    });
+    if (!authorized.ok) {
+      res.status(authorized.status).json({ error: authorized.message });
+      return;
+    }
+    const input = readArchiveAnalysisInput(req.body);
+    if (!input) {
+      res.status(400).json({ error: "Provide up to four valid compressed PNG, JPEG or WebP images." });
+      return;
+    }
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (!apiKey) {
+      res.status(503).json({ error: "Gemini is not configured. You can save this work manually." });
+      return;
+    }
+    try {
+      res.json(await analyzeArchive(input, apiKey));
+    } catch (error) {
+      const mapped = mapGeminiError(error);
+      res.status(mapped.status).json({ error: "Image analysis is unavailable. Retry or save this work manually." });
+    }
   });
 
   app.post("/api/ai/generate", async (req: Request, res: Response) => {

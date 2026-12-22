@@ -150,6 +150,16 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function validProjectCompletion(data) {
+      let fields = ['completedOn', 'completionSource', 'completionNotes', 'completionResources'];
+      return !data.keys().hasAny(fields)
+        || (data.keys().hasAll(fields)
+          && isValidDateStr(data.completedOn)
+          && data.completionSource in ['WhatsApp', 'Verbal', 'Other']
+          && data.completionNotes is string && data.completionNotes.size() <= 8000
+          && data.completionResources is string && data.completionResources.size() <= 1200);
+    }
+
     function isValidProject(data) {
       return data.keys().hasAll([
           'name', 'campaignBrand', 'deliverableType', 'brief', 'dueDate',
@@ -161,8 +171,9 @@ service cloud.firestore {
           'name', 'campaignBrand', 'deliverableType', 'brief', 'dueDate',
           'priority', 'stage', 'isSample', 'version',
           'createdByUid', 'createdByName', 'updatedByUid', 'updatedByName',
-          'createdAt', 'updatedAt'
+          'createdAt', 'updatedAt', 'completedOn', 'completionSource', 'completionNotes', 'completionResources'
         ])
+        && validProjectCompletion(data)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
         && data.campaignBrand is string && data.campaignBrand.size() >= 1 && data.campaignBrand.size() <= 160
         && data.deliverableType in ['Packaging', 'Social', 'Video', 'Print']
@@ -800,6 +811,16 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'stage', 'version', 'updatedByUid', 'updatedByName', 'updatedAt'
             ])
+            ||
+            // Log completion and final previews without replacing project metadata.
+            (
+              incoming().stage == 'Delivered'
+              && incoming().keys().hasAll(['completedOn', 'completionSource', 'completionNotes', 'completionResources'])
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'stage', 'completedOn', 'completionSource', 'completionNotes', 'completionResources',
+                'version', 'updatedByUid', 'updatedByName', 'updatedAt'
+              ])
+            )
             ||
             // Action: Append or replace brief from AI Studio
             incoming().diff(existing()).affectedKeys().hasOnly([

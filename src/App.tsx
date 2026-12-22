@@ -1,3 +1,4 @@
+import { CompletedWorkView } from "./archive/CompletedWorkView";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from "firebase/auth";
@@ -153,6 +154,7 @@ export default function App() {
   const [connectionError, setConnectionError] = useState("");
   const [retryCounter, setRetryCounter] = useState(0);
 
+  const [archiveSelection, setArchiveSelection] = useState<{ workspace: WorkspaceId; project: Project } | null>(null);
   const [activeView, setActiveView] = useState<WorkspaceView>("dashboard");
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [focusedTaskId, setFocusedTaskId] = useState<string | null>(null);
@@ -608,7 +610,7 @@ export default function App() {
 
   const actor = actorFromSession(session);
   const selectedProject =
-    selectedProjectId ? projects.find((p) => p.id === selectedProjectId) ?? null : null;
+    selectedProjectId ? projects.find((p) => p.id === selectedProjectId) ?? (archiveSelection?.workspace === workspaceId && archiveSelection.project.id === selectedProjectId ? archiveSelection.project : null) : null;
 
   const openTaskCount = tasks.filter((t) => !t.archived && t.status !== "Done").length;
   const inboxPendingCount = inboxRequests.filter(
@@ -1049,6 +1051,24 @@ export default function App() {
                   onToggleComplete={handleToggleTaskComplete}
                   onOpenProject={handleOpenProject}
                   onOpenTaskInTasksView={handleOpenTaskInTasksView}
+                />
+              )}
+
+              {activeView === "completed_work" && (
+                <CompletedWorkView
+                  key={workspaceId}
+                  workspaceId={workspaceId}
+                  actor={actor}
+                  canEdit={canEdit}
+                  roster={effectiveRoster}
+                  tasks={tasks}
+                  getAuthToken={getAuthToken}
+                  onOpenProject={(project) => {
+                    setArchiveSelection({ workspace: workspaceId, project });
+                    handleOpenProject(project.id);
+                  }}
+                  onOpenTask={handleOpenTaskInTasksView}
+                  onCreateTask={handleCreateTask}
                 />
               )}
 
