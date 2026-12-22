@@ -15,6 +15,8 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type DocumentData,
+  type DocumentReference,
   type Unsubscribe,
 } from "firebase/firestore";
 import { SEED_PROJECTS } from "../data/seedProjects";
@@ -462,6 +464,30 @@ export async function syncPrimaryRosterFromMembers(
   }
 }
 
+export function projectFromDocument(id: string, d: DocumentData): Project {
+  return {
+    id,
+    name: String(d.name ?? ""),
+    campaignBrand: String(d.campaignBrand ?? ""),
+    deliverableType: d.deliverableType as Project["deliverableType"],
+    brief: String(d.brief ?? ""),
+    dueDate: String(d.dueDate ?? ""),
+    priority: d.priority as Project["priority"],
+    stage: d.stage as ProjectStage,
+    isSample: Boolean(d.isSample),
+    version: typeof d.version === "number" ? d.version : 1,
+    createdByUid: String(d.createdByUid ?? ""),
+    createdByName: String(d.createdByName ?? ""),
+    updatedByUid: String(d.updatedByUid ?? ""),
+    updatedByName: String(d.updatedByName ?? ""),
+    createdAt: toIsoString(d.createdAt),
+    updatedAt: toIsoString(d.updatedAt),
+    checklist: [],
+    assetLinks: [],
+    reviews: [],
+  };
+}
+
 export function subscribeToWorkspaceProjects(
   workspaceId: WorkspaceId,
   onProjects: (projects: Project[]) => void,
@@ -480,30 +506,7 @@ export function subscribeToWorkspaceProjects(
     projectsQuery,
     async (snapshot) => {
       try {
-        const baseProjects: Project[] = snapshot.docs.map((docSnap) => {
-          const d = docSnap.data();
-          return {
-            id: docSnap.id,
-            name: String(d.name ?? ""),
-            campaignBrand: String(d.campaignBrand ?? ""),
-            deliverableType: d.deliverableType as Project["deliverableType"],
-            brief: String(d.brief ?? ""),
-            dueDate: String(d.dueDate ?? ""),
-            priority: d.priority as Project["priority"],
-            stage: d.stage as ProjectStage,
-            isSample: Boolean(d.isSample),
-            version: typeof d.version === "number" ? d.version : 1,
-            createdByUid: String(d.createdByUid ?? ""),
-            createdByName: String(d.createdByName ?? ""),
-            updatedByUid: String(d.updatedByUid ?? ""),
-            updatedByName: String(d.updatedByName ?? ""),
-            createdAt: toIsoString(d.createdAt),
-            updatedAt: toIsoString(d.updatedAt),
-            checklist: [],
-            assetLinks: [],
-            reviews: [],
-          };
-        });
+        const baseProjects = snapshot.docs.map((row) => projectFromDocument(row.id, row.data()));
 
         const checklistLists = await Promise.all(
           baseProjects.map(async (proj) => {
@@ -1160,6 +1163,28 @@ export async function removeSharedChecklistItem(
   }
 }
 
+export function writeProjectImageAsset(
+  writer: { set: (ref: DocumentReference, data: DocumentData) => unknown },
+  workspaceId: WorkspaceId,
+  projectId: string,
+  assetId: string,
+  proofFileId: string,
+  label: string,
+  version: string,
+  proof: PreparedProofPayload,
+  actor: ActorIdentity
+) {
+  writer.set(doc(db, "workspaces", workspaceId, "proofFiles", proofFileId), {
+    projectId, deliverableId: "", fileName: clampStr(proof.fileName, 180),
+    mimeType: proof.mimeType, sizeBytes: proof.sizeBytes, contentBase64: proof.contentBase64,
+    uploadedByUid: actor.uid, uploadedByName: actor.displayName, createdAt: serverTimestamp(),
+  });
+  writer.set(doc(db, "workspaces", workspaceId, "projects", projectId, "assetLinks", assetId), {
+    label, url: "https://surasa.local/proof", version, proofFileId, mimeType: proof.mimeType,
+    createdByUid: actor.uid, createdByName: actor.displayName, createdAt: serverTimestamp(),
+  });
+}
+
 export async function addSharedAssetLink(
   workspaceId: WorkspaceId,
   projectId: string,
@@ -1177,54 +1202,23 @@ export async function addSharedAssetLink(
     throw new Error("Asset label is required.");
   }
 
-  let safeUrl = input.url ? normalizeSafeHttpUrl(input.url) : null;
-  let proofFileId = "";
-  let mimeType = "";
-
-  if (input.proof) {
-    proofFileId = makeSafeId("prf");
-    mimeType = input.proof.mimeType;
-    safeUrl = "https://surasa.local/proof";
-  } else if (!safeUrl) {
+  const safeUrl = input.proof ? null : normalizeSafeHttpUrl(input.url ?? "");
+  if (!input.proof && !safeUrl) {
     throw new Error("Provide a valid http:// or https:// URL or upload a compressed image asset.");
   }
 
   const assetId = makeSafeId("asset");
   const path = `workspaces/${workspaceId}/projects/${projectId}/assetLinks/${assetId}`;
-  const ref = doc(db, "workspaces", workspaceId, "projects", projectId, "assetLinks", assetId);
-
   try {
     const batch = writeBatch(db);
     if (input.proof) {
-      const proofRef = doc(db, "workspaces", workspaceId, "proofFiles", proofFileId);
-      batch.set(proofRef, {
-        projectId,
-        deliverableId: "",
-        fileName: clampStr(input.proof.fileName, 180),
-        mimeType: input.proof.mimeType,
-        sizeBytes: input.proof.sizeBytes,
-        contentBase64: input.proof.contentBase64,
-        uploadedByUid: actor.uid,
-        uploadedByName: actor.displayName,
-        createdAt: serverTimestamp(),
+      writeProjectImageAsset(batch, workspaceId, projectId, assetId, makeSafeId("prf"), label, version, input.proof, actor);
+    } else {
+      batch.set(doc(db, "workspaces", workspaceId, "projects", projectId, "assetLinks", assetId), {
+        label, url: safeUrl, version, createdByUid: actor.uid,
+        createdByName: actor.displayName, createdAt: serverTimestamp(),
       });
     }
-
-    const linkData: Record<string, unknown> = {
-      label,
-      url: safeUrl ?? "",
-      version,
-      createdByUid: actor.uid,
-      createdByName: actor.displayName,
-      createdAt: serverTimestamp(),
-    };
-    if (input.proof) {
-      linkData.proofFileId = proofFileId;
-      linkData.mimeType = mimeType;
-    }
-
-    batch.set(ref, linkData);
-
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -1531,3 +1525,4 @@ export async function seedIsolatedDemoWorkspace(actor: ActorIdentity): Promise<v
     handleFirestoreError(error, OperationType.WRITE, demoPath);
   }
 }
+
