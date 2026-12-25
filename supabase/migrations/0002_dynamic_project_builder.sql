@@ -57,7 +57,7 @@ create table if not exists public.product_facts (
   notes text not null default '',
   created_at timestamptz not null default timezone('utc', now()),
   updated_at timestamptz not null default timezone('utc', now()),
-  unique(user_id, project_id, product_id, fact_key)
+  unique(user_id, project_id, product_id, variant_id, fact_key)
 );
 
 create table if not exists public.project_product_variants (

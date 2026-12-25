@@ -146,11 +146,10 @@ function App() {
         }));
         const { error: linkError } = await supabase.from('project_product_variants').insert(links);
         if (linkError) setNotice(`Project created, but product links need attention: ${linkError.message}`);
-        const productIds = [...new Set(selected.map(item => item.productId))];
-        const facts = productIds.flatMap(product_id => draft.information_needed.map(fact_key => {
+        const facts = selected.flatMap(item => draft.information_needed.map(fact_key => {
           const value = draft.product_facts[fact_key] || draft.packaging[fact_key] || (fact_key === 'pack_dimensions' ? [draft.packaging.label_width, draft.packaging.label_height].filter(Boolean).join(' × ') : '');
           return {
-            user_id: userId, project_id: data.id, product_id, variant_id: null,
+            user_id: userId, project_id: data.id, product_id: item.productId, variant_id: item.id,
             fact_key, fact_value: value,
             verification_status: value.trim() ? 'supplied' : 'needs_verification',
             source_reference: value.trim() ? 'Project intake — source still requires verification' : 'Missing at project intake'
