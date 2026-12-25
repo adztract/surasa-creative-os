@@ -1418,6 +1418,24 @@ export async function importProjectsToWorkspace(
             name: clampStr(project.name, 160),
             campaignBrand: clampStr(project.campaignBrand, 160),
             deliverableType: project.deliverableType,
+            projectType: project.projectType ?? (
+              project.deliverableType === "Packaging" ? "Product Range & Packaging Design" :
+              project.deliverableType === "Social" ? "Social Media & Paid Ads" :
+              project.deliverableType === "Video" ? "Video & Motion Production" : "General Graphic Design"
+            ),
+            projectDetails: project.projectDetails ?? {
+              scopeType: "single_project",
+              selectedVariantIds: [],
+              deliverables: [],
+              objective: "",
+              targetAudience: "",
+              creativeDirection: "",
+              informationNeeded: [],
+              productFacts: {},
+              packaging: {},
+              catalogue: {},
+              creativeFields: {},
+            },
             brief: clampStr(project.brief, 20000),
             dueDate: project.dueDate,
             priority: project.priority,
@@ -1512,6 +1530,24 @@ export async function importProjectsToWorkspace(
           name: clampStr(project.name, 160),
           campaignBrand: clampStr(project.campaignBrand, 160),
           deliverableType: project.deliverableType,
+          projectType: project.projectType ?? (
+            project.deliverableType === "Packaging" ? "Product Range & Packaging Design" :
+            project.deliverableType === "Social" ? "Social Media & Paid Ads" :
+            project.deliverableType === "Video" ? "Video & Motion Production" : "General Graphic Design"
+          ),
+          projectDetails: project.projectDetails ?? {
+            scopeType: "single_project",
+            selectedVariantIds: [],
+            deliverables: [],
+            objective: "",
+            targetAudience: "",
+            creativeDirection: "",
+            informationNeeded: [],
+            productFacts: {},
+            packaging: {},
+            catalogue: {},
+            creativeFields: {},
+          },
           brief: clampStr(project.brief, 20000),
           dueDate: project.dueDate,
           priority: project.priority,
