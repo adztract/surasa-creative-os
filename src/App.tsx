@@ -9,13 +9,17 @@ import {
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { demoInbox, demoTasks } from './data/demo';
 import type { Priority, Task, WorkItem, WorkType } from './types';
+import ProductProjectWizard, { type ProjectDraft } from './components/ProductProjectWizard';
+import ProductLibrary from './components/ProductLibrary';
+import { allProductVariants } from './data/productCatalog';
 
-type View = 'daily' | 'inbox' | 'projects' | 'planner';
+type View = 'daily' | 'inbox' | 'projects' | 'planner' | 'products';
 const navItems = [
   { id: 'daily' as View, label: 'Daily Command', icon: LayoutDashboard },
   { id: 'inbox' as View, label: 'Work Inbox', icon: Inbox },
   { id: 'projects' as View, label: 'Projects & Tasks', icon: FolderKanban },
-  { id: 'planner' as View, label: 'Weekly Planner', icon: CalendarDays }
+  { id: 'planner' as View, label: 'Weekly Planner', icon: CalendarDays },
+  { id: 'products' as View, label: 'Product Library', icon: Package }
 ];
 const domains = [
   { label: 'Campaigns & Promotions', icon: Megaphone },
@@ -32,10 +36,14 @@ const statusLabels: Record<string, string> = {
   revision: 'Revision', approved: 'Approved', delivered: 'Delivered', completed: 'Completed', archived: 'Archived'
 };
 
+interface ProjectSummary { id: string; title: string; project_type?: string; status: string; due_date?: string | null; source?: string; priority?: string; }
+
 function App() {
   const [view, setView] = useState<View>('daily');
   const [tasks, setTasks] = useState<Task[]>(demoTasks);
   const [items, setItems] = useState<WorkItem[]>(demoInbox);
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [projectWizardOpen, setProjectWizardOpen] = useState(false);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const [authEmail, setAuthEmail] = useState('');
@@ -68,12 +76,14 @@ function App() {
     let active = true;
     Promise.all([
       supabase.from('tasks').select('*').order('created_at', { ascending: false }),
-      supabase.from('work_items').select('*').order('created_at', { ascending: false })
-    ]).then(([taskResult, itemResult]) => {
+      supabase.from('work_items').select('*').order('created_at', { ascending: false }),
+      supabase.from('projects').select('id,title,project_type,status,due_date,source,priority').order('created_at', { ascending: false })
+    ]).then(([taskResult, itemResult, projectResult]) => {
       if (!active) return;
       if (!taskResult.error && taskResult.data) setTasks(taskResult.data as Task[]);
       if (!itemResult.error && itemResult.data) setItems(itemResult.data as WorkItem[]);
-      if (taskResult.error || itemResult.error) setNotice('Database tables are not ready. Apply the Phase 01 SQL migration.');
+      if (!projectResult.error && projectResult.data) setProjects(projectResult.data as ProjectSummary[]);
+      if (taskResult.error || itemResult.error || projectResult.error) setNotice('Some workspace tables are not ready. Apply Phase 01 and Phase 02 Supabase migrations.');
     });
     return () => { active = false; };
   }, [userEmail]);
@@ -104,6 +114,62 @@ function App() {
       if (error) { setNotice(error.message); return; }
     }
     setTasks(current => current.map(item => item.id === task.id ? { ...item, status: nextStatus } : item));
+  }
+
+  async function createProject(draft: ProjectDraft) {
+    const payload = {
+      user_id: userId,
+      title: draft.title,
+      source: draft.source,
+      category: draft.category,
+      description: draft.notes,
+      status: 'planned',
+      priority: draft.priority,
+      due_date: draft.due_date || null,
+      project_type: draft.project_type,
+      project_subtype: draft.project_subtype,
+      scope_type: draft.scope_type,
+      objective: draft.objective,
+      target_audience: draft.target_audience,
+      creative_direction: draft.creative_direction,
+      deliverables: draft.deliverables,
+      information_needed: draft.information_needed,
+      project_details: { packaging: draft.packaging, catalogue: draft.catalogue, product_facts: draft.product_facts }
+    };
+    if (supabase && userId) {
+      const { data, error } = await supabase.from('projects').insert(payload).select().single();
+      if (error) { setNotice(`Could not create project: ${error.message}`); return; }
+      if (draft.selected_variant_ids.length) {
+        const selected = allProductVariants.filter(item => draft.selected_variant_ids.includes(item.id));
+        const links = selected.map(item => ({
+          user_id: userId, project_id: data.id, product_id: item.productId, variant_id: item.id
+        }));
+        const { error: linkError } = await supabase.from('project_product_variants').insert(links);
+        if (linkError) setNotice(`Project created, but product links need attention: ${linkError.message}`);
+        const productIds = [...new Set(selected.map(item => item.productId))];
+        const facts = productIds.flatMap(product_id => draft.information_needed.map(fact_key => {
+          const value = draft.product_facts[fact_key] || draft.packaging[fact_key] || (fact_key === 'pack_dimensions' ? [draft.packaging.label_width, draft.packaging.label_height].filter(Boolean).join(' × ') : '');
+          return {
+            user_id: userId, project_id: data.id, product_id, variant_id: null,
+            fact_key, fact_value: value,
+            verification_status: value.trim() ? 'supplied' : 'needs_verification',
+            source_reference: value.trim() ? 'Project intake — source still requires verification' : 'Missing at project intake'
+          };
+        }));
+        if (facts.length) {
+          const { error: factsError } = await supabase.from('product_facts').insert(facts);
+          if (factsError) setNotice(`Project saved, but product information records need attention: ${factsError.message}`);
+        }
+      }
+      setProjects(current => [{ id: data.id, title: data.title, project_type: data.project_type, status: data.status, due_date: data.due_date, source: data.source, priority: data.priority }, ...current]);
+      setNotice('Project created and saved to your workspace.');
+    } else {
+      const id = crypto.randomUUID();
+      setProjects(current => [{ id, title: draft.title, project_type: draft.project_type, status: 'planned', due_date: draft.due_date || null, source: draft.source, priority: draft.priority }, ...current]);
+      setNotice('Preview mode: project is held in this browser session only.');
+    }
+    setProjectWizardOpen(false);
+    setView('projects');
   }
 
   async function createWorkItem(event: FormEvent) {
@@ -201,12 +267,14 @@ function App() {
 
       {view === 'inbox' && <div className="page"><PageIntro title="Work Inbox" subtitle="Management requests and your own initiatives in one queue." onCreate={() => setModalOpen(true)}/><div className="panel"><div className="inbox-list">{items.map(item => <div className="inbox-row large" key={item.id}><div className="inbox-symbol"><Inbox size={16}/></div><div className="inbox-copy"><b>{item.title}</b><span>{item.description || 'No additional notes'} · {item.source === 'management' ? 'Management' : 'Self-initiated'}</span></div><span className={`status ${item.status}`}>{statusLabels[item.status]}</span></div>)}</div>{items.length === 0 && <Empty text="No work items. Use Quick capture to add one."/>}</div></div>}
 
-      {view === 'projects' && <div className="page"><PageIntro title="Projects & Tasks" subtitle="A single production workflow for every kind of creative work." onCreate={() => setModalOpen(true)}/><div className="stat-grid"><Stat icon={<FolderKanban/>} label="Active projects" value="08" hint="Across creative domains"/><Stat icon={<CheckCircle2/>} label="Open tasks" value={String(remaining)} hint="From your current task list"/><Stat icon={<Clock3/>} label="Waiting" value="04" hint="Approval or external input"/><Stat icon={<Target/>} label="Completed today" value={String(completed)} hint="Keep the momentum"/></div><section className="panel"><PanelHeader title="Task register" subtitle="Mark tasks complete from the Daily Command Center or here."/><div className="task-list">{tasks.map(task => <TaskRow key={task.id} task={task} onToggle={() => toggleTask(task)}/>)}</div></section></div>}
+      {view === 'projects' && <div className="page"><PageIntro title="Projects & Tasks" subtitle="Create projects with forms that adapt to the work type." actionLabel="New project" onCreate={() => setProjectWizardOpen(true)}/><div className="stat-grid"><Stat icon={<FolderKanban/>} label="Active projects" value={String(projects.filter(project => !['completed','archived'].includes(project.status)).length).padStart(2,'0')} hint="Management + self-initiated"/><Stat icon={<CheckCircle2/>} label="Open tasks" value={String(remaining)} hint="From your current task list"/><Stat icon={<Clock3/>} label="Waiting" value="04" hint="Approval or external input"/><Stat icon={<Target/>} label="Completed today" value={String(completed)} hint="Keep the momentum"/></div><section className="panel"><PanelHeader title="Project register" subtitle="Each project keeps its own brief, selected products and deliverables."/><div className="project-register">{projects.length ? projects.map(project => <article className="project-register-row" key={project.id}><div><b>{project.title}</b><span>{project.project_type || 'General'} · {project.source === 'self_initiated' ? 'Self-initiated' : 'Management'} · Due {project.due_date || 'Not set'}</span></div><span className="project-status">{project.status.replace('_',' ')}</span></article>) : <Empty text="No saved projects yet. Create your first project using the dynamic builder."/>}</div></section><section className="panel"><PanelHeader title="Task register" subtitle="Mark tasks complete from the Daily Command Center or here."/><div className="task-list">{tasks.map(task => <TaskRow key={task.id} task={task} onToggle={() => toggleTask(task)}/>)}</div></section></div>}
 
       {view === 'planner' && <div className="page"><PageIntro title="Weekly Planner" subtitle="Plan deadlines, publishing dates, campaigns and events." onCreate={() => setModalOpen(true)}/><section className="panel"><PanelHeader title="This week" subtitle="A weekly overview — calendar persistence arrives in the next increment."/><div className="week-grid">{['SUN 13','MON 14','TUE 15','WED 16','THU 17','FRI 18','SAT 19'].map((day, index) => <div className={index === 0 ? 'week-day today' : 'week-day'} key={day}><b>{day}</b><span>{index === 1 ? 'Social post' : index === 3 ? 'Packaging deadline' : index === 5 ? 'Year-End event' : '—'}</span></div>)}</div></section></div>}
+      {view === 'products' && <ProductLibrary />}
       <footer>SURASA CREATIVE OS · PHASE 01 FOUNDATION · {isSupabaseConfigured && userEmail ? 'CONNECTED WORKSPACE' : 'PREVIEW BUILD'}</footer>
     </main>
 
+    {projectWizardOpen && <ProductProjectWizard onClose={() => setProjectWizardOpen(false)} onSave={createProject} />}
     {modalOpen && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setModalOpen(false); }}><form className="modal" onSubmit={createWorkItem}>
       <div className="modal-heading"><div><p className="eyebrow">WORK INTAKE</p><h2>Capture new work</h2></div><button type="button" className="icon-button" onClick={() => setModalOpen(false)}><X size={17}/></button></div>
       <label>Title<input autoFocus required value={newTitle} onChange={event => setNewTitle(event.target.value)} placeholder="e.g. New Year promotional banner"/></label>
@@ -234,8 +302,8 @@ function Capture({ icon, title, subtitle, onClick }: { icon: ReactNode; title: s
 function Timeline({ time, title, detail, color }: { time: string; title: string; detail: string; color: string }) {
   return <div className="timeline-row"><time>{time}</time><div className={`timeline-content ${color}`}><b>{title}</b><span>{detail}</span></div></div>;
 }
-function PageIntro({ title, subtitle, onCreate }: { title: string; subtitle: string; onCreate: () => void }) {
-  return <div className="page-intro"><div><h2>{title}</h2><p>{subtitle}</p></div><button className="primary" onClick={onCreate}><Plus size={14}/> Quick capture</button></div>;
+function PageIntro({ title, subtitle, onCreate, actionLabel = 'Quick capture' }: { title: string; subtitle: string; onCreate: () => void; actionLabel?: string }) {
+  return <div className="page-intro"><div><h2>{title}</h2><p>{subtitle}</p></div><button className="primary" onClick={onCreate}><Plus size={14}/> {actionLabel}</button></div>;
 }
 function Empty({ text }: { text: string }) { return <div className="empty-state"><Sparkles size={20}/><p>{text}</p></div>; }
 

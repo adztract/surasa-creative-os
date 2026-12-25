@@ -20,7 +20,7 @@ npm run dev
 
 Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in `.env.local` to enable authenticated persistence. Without those values the app opens in clearly-labelled Preview Mode with sample data; preview changes are session-only.
 
-Apply the SQL migration in `supabase/migrations` to your Supabase project before enabling persistence.
+Apply the SQL migrations in order (`0001_phase_01_foundation.sql`, then `0002_dynamic_project_builder.sql`) to your Supabase project before using project creation and product linking.
 
 ## Security
 
@@ -32,6 +32,7 @@ Apply the SQL migration in `supabase/migrations` to your Supabase project before
 ## Roadmap
 
 Phase 01: Foundation and daily operations.
+Phase 02: Dynamic project builder and catalogue-backed product information library.
 Phase 02: Creative production, deliverables, assets and approvals.
 Phase 03: Campaigns, social publishing workflow and paid ads tracking.
 Phase 04: Video and event operations.
