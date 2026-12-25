@@ -40,12 +40,16 @@ export function projectToMarkdown(project: Project): string {
       lines.push("### Selected Products & Pack Variants");
       for (const item of selectedVariants) lines.push(`- ${item.productName} — ${item.label} (${item.category}, catalogue p.${item.cataloguePage})`);
     }
-    if (details.informationNeeded.length) {
+    if (details.informationNeeded.length && selectedVariants.length) {
       lines.push("");
       lines.push("### Product Information Verification");
-      for (const key of details.informationNeeded) {
-        const value = details.productFacts[key] || details.packaging[key] || "";
-        lines.push(`- [${value.trim() ? " " : " "}] ${key.replace(/_/g, " ")} — ${value.trim() ? "supplied, verification required" : "needs information"}`);
+      for (const item of selectedVariants) {
+        const facts = details.productFacts[item.id] ?? {};
+        lines.push(`#### ${item.productName} — ${item.label}`);
+        for (const key of details.informationNeeded) {
+          const value = facts[key] || "";
+          lines.push(`- **${key.replace(/_/g, " ")}:** ${value.trim() ? "supplied, verification required" : "needs information"}`);
+        }
       }
     }
     const sections = [
