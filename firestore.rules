@@ -160,6 +160,49 @@ service cloud.firestore {
           && data.completionResources is string && data.completionResources.size() <= 1200);
     }
 
+    function isValidProjectDetails(details) {
+      return details is map
+        && details.keys().hasAll([
+          'scopeType', 'selectedVariantIds', 'deliverables', 'objective',
+          'targetAudience', 'creativeDirection', 'informationNeeded',
+          'productFacts', 'packaging', 'catalogue', 'creativeFields'
+        ])
+        && details.keys().hasOnly([
+          'scopeType', 'selectedVariantIds', 'deliverables', 'objective',
+          'targetAudience', 'creativeDirection', 'informationNeeded',
+          'productFacts', 'packaging', 'catalogue', 'creativeFields'
+        ])
+        && details.scopeType in ['full_range', 'category', 'selected_products', 'single_variant', 'single_project']
+        && details.selectedVariantIds is list && details.selectedVariantIds.size() <= 34
+        && details.deliverables is list && details.deliverables.size() <= 30
+        && details.objective is string && details.objective.size() <= 4000
+        && details.targetAudience is string && details.targetAudience.size() <= 2000
+        && details.creativeDirection is string && details.creativeDirection.size() <= 4000
+        && details.informationNeeded is list && details.informationNeeded.size() <= 20
+        && details.productFacts is map && details.productFacts.size() <= 12
+        && details.productFacts.keys().hasOnly([
+          'ingredients', 'allergens', 'nutrition', 'manufacturer', 'barcode',
+          'mrp', 'storage', 'shelf_life', 'preparation', 'claims'
+        ])
+        && details.packaging is map && details.packaging.size() <= 20
+        && details.packaging.keys().hasOnly([
+          'material', 'labelWidth', 'labelHeight', 'dieline', 'printColour',
+          'resolution', 'languages', 'manufacturer', 'barcode', 'mrp',
+          'ingredients', 'allergens', 'nutrition', 'storage'
+        ])
+        && details.catalogue is map && details.catalogue.size() <= 10
+        && details.catalogue.keys().hasOnly([
+          'format', 'audience', 'pageCount', 'copyStatus', 'imageStatus'
+        ])
+        && details.creativeFields is map && details.creativeFields.size() <= 24
+        && details.creativeFields.keys().hasOnly([
+          'offer', 'channels', 'startDate', 'endDate', 'cta', 'platforms',
+          'frequency', 'adObjective', 'budget', 'aspectRatio', 'duration',
+          'footage', 'languages', 'eventDate', 'venue', 'audience', 'schedule',
+          'format', 'dimensions', 'outputMedium', 'relatedBrand'
+        ]);
+    }
+
     function isValidProject(data) {
       return data.keys().hasAll([
           'name', 'campaignBrand', 'deliverableType', 'brief', 'dueDate',
@@ -171,9 +214,22 @@ service cloud.firestore {
           'name', 'campaignBrand', 'deliverableType', 'brief', 'dueDate',
           'priority', 'stage', 'isSample', 'version',
           'createdByUid', 'createdByName', 'updatedByUid', 'updatedByName',
-          'createdAt', 'updatedAt', 'completedOn', 'completionSource', 'completionNotes', 'completionResources'
+          'createdAt', 'updatedAt', 'completedOn', 'completionSource', 'completionNotes', 'completionResources',
+          'projectType', 'projectDetails'
         ])
         && validProjectCompletion(data)
+        && (
+          !data.keys().hasAny(['projectType', 'projectDetails'])
+          || (
+            data.keys().hasAll(['projectType', 'projectDetails'])
+            && data.projectType in [
+              'Product Range & Packaging Design', 'Campaign & Promotion',
+              'Social Media & Paid Ads', 'Video & Motion Production',
+              'Event Creative Production', 'General Graphic Design'
+            ]
+            && isValidProjectDetails(data.projectDetails)
+          )
+        )
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
         && data.campaignBrand is string && data.campaignBrand.size() >= 1 && data.campaignBrand.size() <= 160
         && data.deliverableType in ['Packaging', 'Social', 'Video', 'Print']
@@ -802,7 +858,7 @@ service cloud.firestore {
           && (
             // Action: Edit core project metadata
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'campaignBrand', 'deliverableType', 'brief',
+              'name', 'campaignBrand', 'deliverableType', 'projectType', 'projectDetails', 'brief',
               'dueDate', 'priority', 'stage', 'version',
               'updatedByUid', 'updatedByName', 'updatedAt'
             ])

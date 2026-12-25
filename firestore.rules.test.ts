@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { productCatalog, allProductVariants } from "./src/data/productCatalog";
 
 const rulesPath = path.resolve(process.cwd(), "firestore.rules");
 const rules = fs.readFileSync(rulesPath, "utf8");
@@ -99,3 +100,23 @@ test("Phase 04 #19: assetLinks supports dual schema (legacy HTTPS 6-key and type
   assert.match(rules, /allow\s+delete:\s*if\s+isVerifiedUser\(\)\s*&&\s*isValidWorkspaceId\(workspaceId\)\s*&&\s*isValidId\(projectId\)\s*&&\s*isWorkspaceOwner\(\);/);
 });
 
+
+
+test("Dynamic Project Builder validates typed project metadata and bounded product details", () => {
+  assert.match(rules, /function\s+isValidProjectDetails\(details\)/);
+  assert.match(rules, /data\.projectType\s+in\s+\[/);
+  assert.match(rules, /details\.selectedVariantIds\.size\(\)\s*<=\s*34/);
+  assert.match(rules, /'projectType',\s*'projectDetails'/);
+  assert.match(rules, /'deliverableType',\s*'projectType',\s*'projectDetails',\s*'brief'/);
+});
+
+test("Product catalogue reference contains 34 pack options across the three catalogue categories", () => {
+  assert.equal(productCatalog.length, 27);
+  assert.equal(allProductVariants.length, 34);
+  assert.deepEqual(
+    [...new Set(productCatalog.map((product) => product.category))].sort(),
+    ["Bottled Drinks", "Chilled Desserts", "Frozen Foods"].sort()
+  );
+  const pendingPackPhotos = allProductVariants.filter((variant) => variant.packPhotoPending);
+  assert.deepEqual(pendingPackPhotos.map((variant) => variant.label).sort(), ["2 kg / Foil tray", "4 kg / Foil tray"]);
+});

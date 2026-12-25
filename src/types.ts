@@ -18,6 +18,32 @@ export const DELIVERABLE_TYPES = [
 
 export type DeliverableType = (typeof DELIVERABLE_TYPES)[number];
 
+export const PROJECT_TYPES = [
+  "Product Range & Packaging Design",
+  "Campaign & Promotion",
+  "Social Media & Paid Ads",
+  "Video & Motion Production",
+  "Event Creative Production",
+  "General Graphic Design",
+] as const;
+
+export type ProjectType = (typeof PROJECT_TYPES)[number];
+
+export interface ProjectDetails {
+  scopeType: "full_range" | "category" | "selected_products" | "single_variant" | "single_project";
+  selectedVariantIds: string[];
+  deliverables: string[];
+  objective: string;
+  targetAudience: string;
+  creativeDirection: string;
+  informationNeeded: string[];
+  productFacts: Record<string, string>;
+  packaging: Record<string, string>;
+  catalogue: Record<string, string>;
+  creativeFields: Record<string, string>;
+}
+
+
 export const PRIORITIES = ["High", "Medium", "Low"] as const;
 
 export type Priority = (typeof PRIORITIES)[number];
@@ -91,6 +117,8 @@ export interface Project {
   name: string;
   campaignBrand: string;
   deliverableType: DeliverableType;
+  projectType?: ProjectType;
+  projectDetails?: ProjectDetails;
   brief: string;
   dueDate: string; // YYYY-MM-DD
   priority: Priority;

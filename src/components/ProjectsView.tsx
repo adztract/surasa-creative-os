@@ -64,7 +64,7 @@ export function ProjectsView({
     if (stageFilter !== "All" && project.stage !== stageFilter) return false;
     if (typeFilter !== "All" && project.deliverableType !== typeFilter) return false;
     if (normalizedQuery) {
-      const haystack = `${project.name} ${project.campaignBrand} ${project.brief}`.toLowerCase();
+      const haystack = `${project.name} ${project.campaignBrand} ${project.projectType ?? ''} ${project.brief}`.toLowerCase();
       if (!haystack.includes(normalizedQuery)) return false;
     }
     return true;
@@ -256,7 +256,7 @@ export function ProjectsView({
                   {/* Card Header: Brand, Type, and Stage */}
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-medium text-stone-500 truncate">
-                      {project.campaignBrand || "Internal"} · {project.deliverableType}
+                      {project.campaignBrand || "Internal"} · {project.projectType ?? project.deliverableType}
                     </span>
                     <span className="inline-flex items-center gap-1.5 font-medium whitespace-nowrap text-stone-800">
                       <i
@@ -413,7 +413,7 @@ export function ProjectsView({
                         )}
                       </td>
                       <td className="px-3 py-2.5 text-xs text-stone-700 whitespace-nowrap">
-                        {project.deliverableType}
+                        {project.projectType ?? project.deliverableType}
                       </td>
                       <td className="px-3 py-2.5">
                         <StageLabel stage={project.stage} />
