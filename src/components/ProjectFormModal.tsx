@@ -241,7 +241,7 @@ export function ProjectFormModal({
     setDetails((current) => ({ ...current, ...patch }));
   };
   const updateMap = (
-    key: "productFacts" | "packaging" | "catalogue" | "creativeFields",
+    key: "packaging" | "catalogue" | "creativeFields",
     field: string,
     value: string
   ) => {
@@ -431,14 +431,28 @@ export function ProjectFormModal({
           {isProductRange && needsProductFacts && <section className={sectionClass}>
             <div><h3 className={sectionTitleClass}>05 · Product information to collect</h3><p className={sectionHintClass}>Tick the information required for selected products. Values supplied here remain unverified until checked against an approved source.</p></div>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{INFO_FIELDS.map(([id,label]) => <label key={id} className="flex items-start gap-2 rounded-md border border-[#E3DFD7] bg-white p-2 text-[11px]"><input type="checkbox" checked={details.informationNeeded.includes(id)} onChange={() => toggleInformation(id)} className="mt-0.5 accent-indigo-600"/><span>{label}</span></label>)}</div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">{INFO_FIELDS.filter(([id]) => details.informationNeeded.includes(id) && !["pack_dimensions","pack_photos"].includes(id)).map(([id,label]) => <label key={id} className={labelClass}>{label}<textarea rows={2} value={details.productFacts[id] ?? ""} onChange={(e) => updateMap("productFacts",id,e.target.value)} placeholder="Enter approved information, or leave blank if missing." className={inputClass}/><span className="text-[10px] font-normal text-amber-700">{details.productFacts[id]?.trim() ? "Supplied · verification still required" : "Needs information / source verification"}</span></label>)}</div>
+            <div className="space-y-2">{details.selectedVariantIds.map(variantId => {
+              const variant = allProductVariants.find(item => item.id === variantId);
+              if (!variant) return null;
+              const facts = details.productFacts[variantId] ?? {};
+              const suppliedCount = details.informationNeeded.filter(key => Boolean(facts[key]?.trim())).length;
+              return <details key={variantId} className="rounded-md border border-[#E3DFD7] bg-white">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-3 py-2.5">
+                  <span><b className="block text-xs text-slate-900">{variant.productName}</b><small className="text-[10px] text-slate-500">{variant.label} · {variant.category}</small></span>
+                  <span className="text-[10px] font-medium text-amber-700">{suppliedCount}/{details.informationNeeded.length} supplied</span>
+                </summary>
+                <div className="grid grid-cols-1 gap-3 border-t border-[#E7E4DC] p-3 sm:grid-cols-2">
+                  {INFO_FIELDS.filter(([id]) => details.informationNeeded.includes(id)).map(([id,label]) => <label key={id} className={labelClass}>{label}<textarea rows={2} value={facts[id] ?? ""} onChange={(e) => setDetails(current => ({...current, productFacts: {...current.productFacts, [variantId]: {...(current.productFacts[variantId] ?? {}), [id]: e.target.value}}}))} placeholder="Enter from approved pack / specification, or leave blank." className={inputClass}/><span className="text-[10px] font-normal text-amber-700">{facts[id]?.trim() ? "Supplied · verification still required" : "Needs information / source verification"}</span></label>)}
+                </div>
+              </details>;
+            })}</div>
             <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 text-[11px] leading-relaxed text-amber-900"><AlertTriangle className="mr-1 inline h-3.5 w-3.5"/>Ingredients, allergens, nutrition, barcode, MRP, shelf life and manufacturer details must come from the actual pack or an approved company specification. Do not invent these facts.</div>
           </section>}
 
           {isProductRange && needsPackaging && <section className={sectionClass}>
             <div><h3 className={sectionTitleClass}>Packaging & label specifications</h3><p className={sectionHintClass}>Shown because Packaging Label was selected.</p></div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">{[
-              ["material","Packaging material"],["labelWidth","Label width"],["labelHeight","Label height"],["dieline","Dieline / cutter guide"],["manufacturer","Manufacturer details"],["barcode","Barcode / GTIN"],["mrp","MRP"],["ingredients","Ingredients"],["allergens","Allergen declaration"],["nutrition","Nutrition facts"],["storage","Storage instructions"],["languages","Required languages"]
+              ["material","Packaging material"],["labelWidth","Label width"],["labelHeight","Label height"],["dieline","Dieline / cutter guide"],["languages","Required languages"]
             ].map(([key,label]) => <label key={key} className={labelClass}>{label}<input value={details.packaging[key] ?? ""} onChange={(e) => updateMap("packaging",key,e.target.value)} placeholder="Enter verified value or leave pending" className={inputClass}/></label>)}</div>
             <div className="grid grid-cols-2 gap-3"><label className={labelClass}>Print colour<select value={details.packaging.printColour ?? "CMYK"} onChange={(e) => updateMap("packaging","printColour",e.target.value)} className={inputClass}><option>CMYK</option><option>RGB</option><option>To confirm</option></select></label><label className={labelClass}>Resolution<select value={details.packaging.resolution ?? "300 DPI"} onChange={(e) => updateMap("packaging","resolution",e.target.value)} className={inputClass}><option>300 DPI</option><option>150 DPI</option><option>To confirm</option></select></label></div>
           </section>}
