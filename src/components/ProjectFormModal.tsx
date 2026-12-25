@@ -255,11 +255,7 @@ export function ProjectFormModal({
     setProjectType(type);
     setDeliverableType(defaultDeliverableType(type));
     if (type === "Product Range & Packaging Design") {
-      updateDetails({
-        scopeType: "full_range",
-        selectedVariantIds: allProductVariants.map((item) => item.id),
-        deliverables: ["product_catalogue", "packaging_label"],
-      });
+      updateDetails(emptyDetails());
       setCampaignBrand("Surasa Lanka");
     } else {
       updateDetails({
