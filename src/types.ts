@@ -37,7 +37,7 @@ export interface ProjectDetails {
   targetAudience: string;
   creativeDirection: string;
   informationNeeded: string[];
-  productFacts: Record<string, string>;
+  productFacts: Record<string, Record<string, string>>;
   packaging: Record<string, string>;
   catalogue: Record<string, string>;
   creativeFields: Record<string, string>;
