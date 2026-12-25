@@ -51,6 +51,7 @@ import { rankWorkspaceTasks } from "../utils/priorityEngine";
 import { normalizeSafeHttpUrl } from "../utils/url";
 import { PriorityLabel, StageLabel, TaskStatusLabel, formatTimestamp } from "./StageText";
 import { TaskFormModal } from "./TaskFormModal";
+import { allProductVariants } from "../data/productCatalog";
 
 interface ProjectDetailViewProps {
   project: Project;
@@ -249,6 +250,17 @@ export function ProjectDetailView({
   );
 
   const completedCount = checklist.filter((item) => item.completed).length;
+  const projectDetails = project.projectDetails;
+  const selectedProductVariants = allProductVariants.filter((item) =>
+    projectDetails?.selectedVariantIds.includes(item.id)
+  );
+  const informationLabels: Record<string, string> = {
+    ingredients: "Ingredients", allergens: "Allergen declaration", nutrition: "Nutrition facts",
+    manufacturer: "Manufacturer details", barcode: "Barcode / GTIN", mrp: "MRP / pricing",
+    storage: "Storage & handling", shelf_life: "Shelf life / date coding",
+    preparation: "Preparation instructions", pack_dimensions: "Pack / label dimensions",
+    pack_photos: "Pack photos", claims: "Approved product claims",
+  };
 
   const handleActionError = (err: unknown, fallback: string) => {
     if (err instanceof StaleEditError) {
@@ -531,7 +543,7 @@ export function ProjectDetailView({
             <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
               <span>{project.campaignBrand}</span>
               <span aria-hidden="true">·</span>
-              <span>{project.deliverableType}</span>
+              <span>{project.projectType ?? project.deliverableType}</span>
               <span aria-hidden="true">·</span>
               <PriorityLabel priority={project.priority} />
               <span aria-hidden="true">·</span>
@@ -623,6 +635,25 @@ export function ProjectDetailView({
                 "No creative brief recorded yet. Use Edit Project or AI Studio to draft one."}
             </p>
           </section>
+
+          {projectDetails && (
+            <section aria-labelledby="project-requirements-heading" className="rounded-lg border border-[#E5E1D8] bg-white p-5">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h2 id="project-requirements-heading" className="text-sm font-semibold text-slate-900">Project type & requirements</h2>
+                  <p className="mt-1 text-xs text-slate-500">{project.projectType ?? "General creative project"} · {projectDetails.scopeType.replace(/_/g, " ")}</p>
+                </div>
+                {selectedProductVariants.length > 0 && <span className="rounded-full bg-indigo-100 px-2.5 py-1 text-[10px] font-semibold text-indigo-900">{selectedProductVariants.length} pack variants</span>}
+              </div>
+              {projectDetails.objective && <div className="mt-3"><p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Objective</p><p className="mt-1 whitespace-pre-wrap text-xs text-slate-700">{projectDetails.objective}</p></div>}
+              {projectDetails.targetAudience && <div className="mt-3"><p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Target audience</p><p className="mt-1 whitespace-pre-wrap text-xs text-slate-700">{projectDetails.targetAudience}</p></div>}
+              {projectDetails.creativeDirection && <div className="mt-3"><p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Creative direction</p><p className="mt-1 whitespace-pre-wrap text-xs text-slate-700">{projectDetails.creativeDirection}</p></div>}
+              {selectedProductVariants.length > 0 && <div className="mt-4"><h3 className="text-xs font-semibold text-slate-800">Selected products & pack variants</h3><div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">{selectedProductVariants.map(item => <div key={item.id} className="rounded-md border border-[#E9E5DD] bg-[#FCFBF9] px-2.5 py-2"><p className="text-[11px] font-medium text-slate-800">{item.productName}</p><p className="text-[10px] text-slate-500">{item.label} · {item.category}</p>{item.packPhotoPending && <p className="mt-1 text-[9px] text-amber-700">Pack photo pending in catalogue reference</p>}</div>)}</div></div>}
+              {projectDetails.deliverables.length > 0 && <div className="mt-4"><h3 className="text-xs font-semibold text-slate-800">Required deliverables</h3><div className="mt-2 flex flex-wrap gap-1.5">{projectDetails.deliverables.map(item => <span key={item} className="rounded-full bg-slate-100 px-2.5 py-1 text-[10px] text-slate-700">{item.replace(/_/g, " ")}</span>)}</div></div>}
+              {projectDetails.informationNeeded.length > 0 && selectedProductVariants.length > 0 && <div className="mt-4"><h3 className="text-xs font-semibold text-slate-800">Product information verification</h3><div className="mt-2 space-y-2">{selectedProductVariants.map(item => { const facts = projectDetails.productFacts[item.id] ?? {}; const supplied = projectDetails.informationNeeded.filter(key => Boolean(facts[key]?.trim())).length; return <div key={item.id} className="rounded-md border border-[#E9E5DD] bg-[#FCFBF9] p-2.5"><div className="flex flex-wrap items-center justify-between gap-2"><span className="text-[10px] font-semibold text-slate-800">{item.productName} · {item.label}</span><span className={supplied === projectDetails.informationNeeded.length ? "text-[9px] font-medium text-emerald-700" : "text-[9px] font-medium text-amber-700"}>{supplied}/{projectDetails.informationNeeded.length} supplied</span></div><div className="mt-2 flex flex-wrap gap-1">{projectDetails.informationNeeded.map(key => <span key={key} className={facts[key]?.trim() ? "rounded-full bg-amber-50 px-2 py-0.5 text-[8px] text-amber-800" : "rounded-full bg-red-50 px-2 py-0.5 text-[8px] text-red-700"}>{informationLabels[key] ?? key.replace(/_/g, " ")}: {facts[key]?.trim() ? "verify" : "missing"}</span>)}</div></div>; })}</div></div>}
+              {Object.values(projectDetails.catalogue).some(Boolean) && <div className="mt-4"><h3 className="text-xs font-semibold text-slate-800">Catalogue specifications</h3><div className="mt-1 grid grid-cols-2 gap-2">{Object.entries(projectDetails.catalogue).filter(([,value]) => Boolean(value)).map(([key,value]) => <div key={key}><p className="text-[9px] uppercase text-slate-400">{key.replace(/([A-Z])/g, " $1")}</p><p className="text-[10px] text-slate-700">{value}</p></div>)}</div></div>}
+            </section>
+          )}
 
           {/* Deliverable & Preflight Checklist */}
           <section

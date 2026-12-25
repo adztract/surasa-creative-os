@@ -35,7 +35,9 @@ import type {
   ChecklistItem,
   MemberRole,
   Project,
+  ProjectDetails,
   ProjectStage,
+  ProjectType,
   ReviewActionType,
   ReviewEntry,
   RosterEntry,
@@ -56,6 +58,8 @@ export interface ProjectMetadataInput {
   name: string;
   campaignBrand: string;
   deliverableType: Project["deliverableType"];
+  projectType?: ProjectType;
+  projectDetails?: ProjectDetails;
   brief: string;
   dueDate: string;
   priority: Project["priority"];
@@ -470,6 +474,8 @@ export function projectFromDocument(id: string, d: DocumentData): Project {
     name: String(d.name ?? ""),
     campaignBrand: String(d.campaignBrand ?? ""),
     deliverableType: d.deliverableType as Project["deliverableType"],
+    projectType: typeof d.projectType === "string" ? d.projectType as ProjectType : undefined,
+    projectDetails: d.projectDetails && typeof d.projectDetails === "object" ? d.projectDetails as ProjectDetails : undefined,
     brief: String(d.brief ?? ""),
     dueDate: String(d.dueDate ?? ""),
     priority: d.priority as Project["priority"],
@@ -667,16 +673,36 @@ export async function createSharedProject(
   const projectPath = `workspaces/${workspaceId}/projects/${projectId}`;
   const projectRef = doc(db, "workspaces", workspaceId, "projects", projectId);
 
+  const resolvedProjectType = values.projectType ??
+    (values.deliverableType === "Packaging" ? "Product Range & Packaging Design" :
+      values.deliverableType === "Social" ? "Social Media & Paid Ads" :
+      values.deliverableType === "Video" ? "Video & Motion Production" : "General Graphic Design");
+  const projectDetails = values.projectDetails ?? {
+    scopeType: "single_project" as const,
+    selectedVariantIds: [],
+    deliverables: [],
+    objective: "",
+    targetAudience: "",
+    creativeDirection: "",
+    informationNeeded: [],
+    productFacts: {},
+    packaging: {},
+    catalogue: {},
+    creativeFields: {},
+  };
   const defaultLabels =
-    values.deliverableType === "Packaging"
+    resolvedProjectType === "Product Range & Packaging Design"
       ? [
-          "Verify die-line, bleed margins, and barcode quiet zone",
-          "Confirm [Approved Ingredient List] & [Verified Nutrition Panel] placeholders",
-          "Run print-ready PDF/X-4 preflight check",
+          "Confirm selected product names and pack variants against current product packs",
+          "Collect missing product facts and record the approved source for verification",
+          "Confirm product photos, pack dimensions, dielines and packaging constraints",
+          ...projectDetails.deliverables.map((item) => `Produce selected deliverable: ${item.replace(/_/g, " ")}`),
+          "Run internal creative QA and prepare the selected outputs for management review",
         ]
       : [
-          "Confirm creative brief & format dimensions",
-          "Internal design QA & final export check",
+          `Confirm the ${resolvedProjectType.toLowerCase()} brief, audience and required formats`,
+          ...projectDetails.deliverables.map((item) => `Produce selected deliverable: ${item.replace(/_/g, " ")}`),
+          "Internal design QA and final export check",
         ];
 
   try {
@@ -685,6 +711,8 @@ export async function createSharedProject(
       name: clampStr(values.name, 160),
       campaignBrand: clampStr(values.campaignBrand, 160),
       deliverableType: values.deliverableType,
+      projectType: resolvedProjectType,
+      projectDetails,
       brief: clampStr(values.brief, 20000),
       dueDate: values.dueDate.trim(),
       priority: values.priority,
@@ -775,6 +803,24 @@ export async function updateSharedProjectMetadata(
         name: clampStr(values.name, 160),
         campaignBrand: clampStr(values.campaignBrand, 160),
         deliverableType: values.deliverableType,
+        projectType: values.projectType ?? (
+          values.deliverableType === "Packaging" ? "Product Range & Packaging Design" :
+          values.deliverableType === "Social" ? "Social Media & Paid Ads" :
+          values.deliverableType === "Video" ? "Video & Motion Production" : "General Graphic Design"
+        ),
+        projectDetails: values.projectDetails ?? {
+          scopeType: "single_project",
+          selectedVariantIds: [],
+          deliverables: [],
+          objective: "",
+          targetAudience: "",
+          creativeDirection: "",
+          informationNeeded: [],
+          productFacts: {},
+          packaging: {},
+          catalogue: {},
+          creativeFields: {},
+        },
         brief: clampStr(values.brief, 20000),
         dueDate: values.dueDate.trim(),
         priority: values.priority,
@@ -1372,6 +1418,24 @@ export async function importProjectsToWorkspace(
             name: clampStr(project.name, 160),
             campaignBrand: clampStr(project.campaignBrand, 160),
             deliverableType: project.deliverableType,
+            projectType: project.projectType ?? (
+              project.deliverableType === "Packaging" ? "Product Range & Packaging Design" :
+              project.deliverableType === "Social" ? "Social Media & Paid Ads" :
+              project.deliverableType === "Video" ? "Video & Motion Production" : "General Graphic Design"
+            ),
+            projectDetails: project.projectDetails ?? {
+              scopeType: "single_project",
+              selectedVariantIds: [],
+              deliverables: [],
+              objective: "",
+              targetAudience: "",
+              creativeDirection: "",
+              informationNeeded: [],
+              productFacts: {},
+              packaging: {},
+              catalogue: {},
+              creativeFields: {},
+            },
             brief: clampStr(project.brief, 20000),
             dueDate: project.dueDate,
             priority: project.priority,
@@ -1466,6 +1530,24 @@ export async function importProjectsToWorkspace(
           name: clampStr(project.name, 160),
           campaignBrand: clampStr(project.campaignBrand, 160),
           deliverableType: project.deliverableType,
+          projectType: project.projectType ?? (
+            project.deliverableType === "Packaging" ? "Product Range & Packaging Design" :
+            project.deliverableType === "Social" ? "Social Media & Paid Ads" :
+            project.deliverableType === "Video" ? "Video & Motion Production" : "General Graphic Design"
+          ),
+          projectDetails: project.projectDetails ?? {
+            scopeType: "single_project",
+            selectedVariantIds: [],
+            deliverables: [],
+            objective: "",
+            targetAudience: "",
+            creativeDirection: "",
+            informationNeeded: [],
+            productFacts: {},
+            packaging: {},
+            catalogue: {},
+            creativeFields: {},
+          },
           brief: clampStr(project.brief, 20000),
           dueDate: project.dueDate,
           priority: project.priority,
