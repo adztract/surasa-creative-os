@@ -179,16 +179,11 @@ service cloud.firestore {
         && details.targetAudience is string && details.targetAudience.size() <= 2000
         && details.creativeDirection is string && details.creativeDirection.size() <= 4000
         && details.informationNeeded is list && details.informationNeeded.size() <= 20
-        && details.productFacts is map && details.productFacts.size() <= 12
-        && details.productFacts.keys().hasOnly([
-          'ingredients', 'allergens', 'nutrition', 'manufacturer', 'barcode',
-          'mrp', 'storage', 'shelf_life', 'preparation', 'claims'
-        ])
-        && details.packaging is map && details.packaging.size() <= 20
+        && details.productFacts is map && details.productFacts.size() <= 34
+        && details.packaging is map && details.packaging.size() <= 10
         && details.packaging.keys().hasOnly([
           'material', 'labelWidth', 'labelHeight', 'dieline', 'printColour',
-          'resolution', 'languages', 'manufacturer', 'barcode', 'mrp',
-          'ingredients', 'allergens', 'nutrition', 'storage'
+          'resolution', 'languages'
         ])
         && details.catalogue is map && details.catalogue.size() <= 10
         && details.catalogue.keys().hasOnly([
